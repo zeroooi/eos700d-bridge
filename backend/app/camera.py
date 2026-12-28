@@ -341,35 +341,45 @@ class GphotoCamera(CameraAdapter):
                             remote_paths.append(remote_path)
 
             files: list[Path] = []
-            for _ in range(20):
+            for _ in range(40):
                 files = [path for path in directory.glob(f"EOS700D_{capture_id}*") if path.is_file() and path.stat().st_size > 0]
                 files.extend(path for path in reported_paths if path not in files and path.is_file() and path.stat().st_size > 0)
-                if files:
+                if files and (not remote_paths or len(files) >= len(remote_paths)):
                     break
                 time.sleep(0.05)
 
-            fallback_details = ""
-            if not files:
-                for index, remote_path in enumerate(remote_paths):
-                    remote_folder = dirname(remote_path.rstrip("/")) or "/"
-                    remote_name = basename(remote_path.rstrip("/"))
-                    if not remote_name:
-                        continue
-                    suffix = Path(remote_name).suffix or ".bin"
-                    local_path = directory / f"EOS700D_{capture_id}{f'_{index + 1}' if index else ''}{suffix}"
-                    download = self._run([
-                        f"--folder={remote_folder}", "--filename", str(local_path),
-                        f"--get-file={remote_name}",
-                    ], timeout=60)
-                    if download.returncode == 0 and local_path.is_file() and local_path.stat().st_size > 0:
+            # Some Canon bodies report a successful ``--capture-image-and-download``
+            # while only writing the remote path to stdout. Download every remote
+            # path that is still missing explicitly before considering the capture
+            # failed. This also handles RAW+JPEG captures where only one member of
+            # the pair was written by the combined gphoto2 command.
+            fallback_details: list[str] = []
+            missing_remote_paths: list[str] = []
+            for index, remote_path in enumerate(remote_paths):
+                remote_folder = dirname(remote_path.rstrip("/")) or "/"
+                remote_name = basename(remote_path.rstrip("/"))
+                if not remote_name:
+                    continue
+                suffix = Path(remote_name).suffix or ".bin"
+                local_path = reported_paths[index] if index < len(reported_paths) else directory / f"EOS700D_{capture_id}{f'_{index + 1}' if index else ''}{suffix}"
+                if local_path.is_file() and local_path.stat().st_size > 0:
+                    if local_path not in files:
                         files.append(local_path)
-                    else:
-                        detail = (download.stderr.strip() or download.stdout.strip())[-800:]
-                        if detail:
-                            fallback_details = detail
-            if not files:
+                    continue
+                download = self._run([
+                    f"--folder={remote_folder}", f"--filename={local_path}",
+                    f"--get-file={remote_name}",
+                ], timeout=60)
+                if download.returncode == 0 and local_path.is_file() and local_path.stat().st_size > 0:
+                    files.append(local_path)
+                else:
+                    missing_remote_paths.append(remote_path)
+                    detail = (download.stderr.strip() or download.stdout.strip())[-800:]
+                    if detail:
+                        fallback_details.append(detail)
+            if not files or missing_remote_paths:
                 details = output.strip()[-1200:]
-                details = "\n".join(part for part in (details, fallback_details) if part)
+                details = "\n".join(part for part in (details, *fallback_details) if part)
                 suffix = f"\n{details}" if details else ""
                 raise RuntimeError(f"gphoto2 报告拍摄完成，但电脑端没有找到照片文件。相机原片仍保留在相机中。{suffix}")
             if not remote_paths:

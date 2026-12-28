@@ -157,8 +157,10 @@ elif '--capture-image-and-download' in args:
     print('New file is in location /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
     print('Saving file as ' + args[args.index('--filename') + 1].replace('%C', 'CR2'))
     print('Keeping file /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
+    print('Saving file as ' + args[args.index('--filename') + 1].replace('%C', 'CR2'))
 elif any(arg.startswith('--get-file=') for arg in args):
-    target = Path(args[args.index('--filename') + 1])
+    filename_arg = next((arg for arg in args if arg.startswith('--filename=')), None)
+    target = Path(filename_arg.split('=', 1)[1] if filename_arg else args[args.index('--filename') + 1])
     target.write_bytes(b'explicit CR2 download')
 ''')
             fake.chmod(0o755)
