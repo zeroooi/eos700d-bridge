@@ -379,7 +379,8 @@ class GphotoCamera(CameraAdapter):
                         fallback_details.append(detail)
             if not files or missing_remote_paths:
                 details = output.strip()[-1200:]
-                details = "\n".join(part for part in (details, *fallback_details) if part)
+                missing_detail = "未能从相机显式下载：" + ", ".join(missing_remote_paths) if missing_remote_paths else ""
+                details = "\n".join(part for part in (missing_detail, *fallback_details, details) if part)
                 suffix = f"\n{details}" if details else ""
                 raise RuntimeError(f"gphoto2 报告拍摄完成，但电脑端没有找到照片文件。相机原片仍保留在相机中。{suffix}")
             if not remote_paths:
