@@ -1,0 +1,19 @@
+{
+  "name": "eos700d-bridge",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Local Canon EOS 700D live-view, camera-control and color-sampling bridge for macOS",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "package:macos": "bash scripts/package-macos.sh",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "ws": "^8.18.3"
+  }
+}

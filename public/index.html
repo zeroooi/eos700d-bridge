@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Canon EOS 700D · Camera Bridge</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span></span>
+        <div>
+          <p class="eyebrow">CAMERA BRIDGE <span>•</span> 01</p>
+          <h1>Canon EOS 700D</h1>
+        </div>
+      </div>
+      <div class="session-state"><span class="state-indicator"></span><span id="status" class="pill">连接中</span></div>
+    </header>
+
+    <div class="workspace">
+      <section class="left-column" aria-label="实时预览">
+        <section class="preview-panel">
+          <div class="section-heading">
+            <div>
+              <p class="section-kicker">LIVE VIEW</p>
+              <h2>实时画面</h2>
+            </div>
+            <div class="actions">
+              <button id="start" class="button button-secondary"><span class="button-icon play-icon" aria-hidden="true"></span>开始实时取景</button>
+              <button id="stop" class="button button-quiet">停止</button>
+            </div>
+          </div>
+          <div class="preview-wrap">
+            <img id="preview" alt="Canon EOS 700D 实时画面">
+            <div id="curve-pick-hint" class="curve-pick-hint" role="status" hidden></div>
+            <div id="sample-rectangle" class="sample-rectangle" aria-hidden="true" hidden></div>
+            <div id="connection-overlay" class="connection-overlay" role="status" aria-live="polite" hidden>
+              <span class="connection-orbit" aria-hidden="true"><i></i></span>
+              <strong>相机连接中断</strong>
+              <span class="connection-copy">正在重新连接，请稍候</span>
+            </div>
+            <div class="frame-corner frame-corner-tl" aria-hidden="true"></div>
+            <div class="frame-corner frame-corner-tr" aria-hidden="true"></div>
+            <div class="frame-corner frame-corner-bl" aria-hidden="true"></div>
+            <div class="frame-corner frame-corner-br" aria-hidden="true"></div>
+          </div>
+          <div class="preview-footer">
+            <span id="resolution">等待画面</span>
+            <span class="stream-address"><i></i> MJPEG <code>/stream.mjpg</code></span>
+          </div>
+          <div class="preview-tools" aria-label="实时取色工具">
+            <div class="preview-tool-actions">
+              <button id="add-area" class="button button-secondary" type="button">＋ 添加区域</button>
+              <button id="clear-area" class="button button-quiet" type="button" disabled>清除</button>
+            </div>
+            <div id="region-status" class="region-status" aria-live="polite">拖动框选画面区域以开始实时取色</div>
+            <div class="sample-readout" aria-live="polite">
+              <span id="sample-chip" class="color-chip" aria-hidden="true"></span>
+              <strong id="sample-hex">—</strong>
+              <span id="sample-rgb">RGB —</span>
+              <span id="sample-hsv">HSV —</span>
+            </div>
+          </div>
+          <p id="error" class="error" aria-live="polite"></p>
+        </section>
+
+        <div class="tools-list">
+          <details class="disclosure-panel">
+            <summary>
+              <span class="summary-icon processing-icon" aria-hidden="true">◈</span>
+              <span class="summary-copy"><strong>实时预览处理</strong><small>峰值对焦、反相与校正曲线</small></span>
+              <span class="disclosure-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="disclosure-content">
+              <div class="toggle-row">
+                <label class="switch-label"><input id="focus-peaking" type="checkbox"><span class="switch" aria-hidden="true"></span><span>峰值对焦叠层</span></label>
+                <label class="switch-label"><input id="invert" type="checkbox"><span class="switch" aria-hidden="true"></span><span>反相模式</span></label>
+                <label class="switch-label"><input id="curve-enabled" type="checkbox"><span class="switch" aria-hidden="true"></span><span>校正曲线</span></label>
+              </div>
+              <div class="curve-editor">
+                <div class="curve-editor-controls">
+                  <div class="curve-heading">
+                    <span>黑 · 灰 · 白校正</span>
+                    <label class="switch-label curve-mode-switch"><input id="curve-luminance" type="checkbox"><span class="switch" aria-hidden="true"></span><span>RGB 同步曲线</span></label>
+                    <button id="reset-curve" class="button button-quiet" type="button">重置曲线</button>
+                  </div>
+                  <div class="curve-pickers" role="group" aria-label="曲线取样工具">
+                    <button class="button curve-picker" type="button" data-curve-target="black" aria-pressed="false" disabled><i class="curve-swatch swatch-black" aria-hidden="true"></i><span>黑场<small id="curve-black-value">未取样</small></span></button>
+                    <button class="button curve-picker" type="button" data-curve-target="gray" aria-pressed="false" disabled><i class="curve-swatch swatch-gray" aria-hidden="true"></i><span>灰场<small id="curve-gray-value">未取样</small></span></button>
+                    <button class="button curve-picker" type="button" data-curve-target="white" aria-pressed="false" disabled><i class="curve-swatch swatch-white" aria-hidden="true"></i><span>白场<small id="curve-white-value">未取样</small></span></button>
+                  </div>
+                  <div id="curve-status" class="inline-result" aria-live="polite">取样点为可选项。选择一个或多个吸管后点击画面，曲线立即生效。</div>
+                  <p class="panel-description">黑、灰、白参考点可单独或组合设置，未取样的点不参与校正。目标分别为 0、128、255。打开 RGB 同步曲线后，按 Rec.709 亮度确定参考点，并用同一条曲线分别映射 R、G、B；关闭时为各通道分别生成曲线。翻拍负片时先开启反相，再取样。取样使用曲线输入颜色，不受峰值标记影响。曲线会持续保存，关闭开关可暂时停用，点击重置才会清除。</p>
+                </div>
+                <div class="curve-chart-wrap"><canvas id="curve-chart" width="256" height="160" role="img" aria-label="RGB 分通道或 RGB 同步校正曲线图"></canvas><span id="curve-chart-caption">输入 → 输出 · RGB 分通道</span></div>
+              </div>
+              <div class="form processing-options">
+                <label>峰值阈值<input id="focus-threshold" type="number" min="1" max="255" value="36"><small>1–255</small></label>
+                <label>峰值强度<input id="focus-strength" type="number" min="0.25" max="2" step="0.05" value="1"><small>0.25–2</small></label>
+              </div>
+              <div id="processing-result" class="inline-result">预览保持原始画面</div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <aside class="right-column" aria-label="相机控制">
+        <div class="control-heading">
+          <div><p class="section-kicker">CAMERA CONTROLS</p><h2>拍摄控制</h2></div>
+          <span class="control-index">EOS / 700D</span>
+        </div>
+
+        <div class="capture-action">
+          <div class="capture-modes" role="group" aria-label="拍摄保存模式">
+            <button id="capture-mode-original" class="capture-mode" type="button" data-capture-mode="original" aria-pressed="true">普通拍摄</button>
+            <button id="capture-mode-wysiwyg" class="capture-mode" type="button" data-capture-mode="wysiwyg" aria-pressed="false">所见即所得</button>
+          </div>
+          <button id="capture" class="button button-capture"><span class="shutter-icon" aria-hidden="true"></span><span id="capture-label">拍摄</span></button>
+          <div class="capture-note"><span class="download-mark" aria-hidden="true">↓</span><span id="capture-note">按相机格式保存原片至下载目录</span></div>
+          <p id="capture-processing-note" class="control-note" hidden>在下载的全分辨率原片上应用反相和曲线，另存 JPEG。保留 RAW / JPEG 原片，峰值对焦不会写入照片。</p>
+          <div id="capture-result" class="capture-result" aria-live="polite">就绪</div>
+        </div>
+
+        <section class="control-card">
+          <div class="card-heading">
+            <div><p class="section-kicker">EXPOSURE</p><h3>拍摄参数</h3></div>
+            <button id="load-settings" class="icon-button" aria-label="读取相机当前参数" title="读取当前参数"><span aria-hidden="true">↻</span></button>
+          </div>
+          <p class="panel-description">选项依相机当前模式与镜头而定。</p>
+          <div class="form camera-settings">
+            <label>快门<select id="shutter" disabled><option value="">连接相机后读取</option></select></label>
+            <label>ISO<select id="iso" disabled><option value="">连接相机后读取</option></select></label>
+            <label>光圈<select id="aperture" disabled><option value="">连接相机后读取</option></select></label>
+            <label>曝光补偿<select id="exposure-compensation" disabled><option value="">连接相机后读取</option></select><small id="exposure-compensation-note">读取相机当前模式可用档位</small></label>
+          </div>
+          <div id="settings-result" class="inline-result">尚未读取</div>
+          <p class="control-note">选择参数后自动写入。相机协议需要短暂释放控制连接，写入后实时画面自动恢复。</p>
+        </section>
+
+        <section class="control-card focus-card">
+          <div class="card-heading">
+            <div><p class="section-kicker">FOCUS</p><h3>对焦控制</h3></div>
+            <button id="load-focus" class="icon-button" aria-label="读取对焦状态" title="读取对焦状态"><span aria-hidden="true">↻</span></button>
+          </div>
+          <div class="form focus-settings">
+            <label>对焦模式<select id="focus-mode" disabled><option value="">连接相机后读取</option></select></label>
+            <label>自动对焦<select id="autofocus" disabled><option value="">连接相机后读取</option></select></label>
+            <label>手动步进<select id="manual-focus-drive" disabled><option value="">连接相机后读取</option></select></label>
+          </div>
+          <div class="focus-actions"><button id="autofocus-drive" class="button button-secondary">驱动自动对焦</button></div>
+          <div id="focus-result" class="inline-result">尚未读取</div>
+          <p class="control-note">对焦模式、自动对焦和手动步进在选择后自动执行。</p>
+        </section>
+      </aside>
+    </div>
+    <footer class="page-footer"><span>LOCAL CAMERA BRIDGE</span><span>USB · LIVE VIEW · CONTROL</span></footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+node_modules/
+captures/
+.DS_Store
+
+.runtime/
+dist/
+vendor/gphoto2/lib/deps/
