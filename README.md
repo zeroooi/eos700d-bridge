@@ -213,6 +213,4 @@ USB Live View 的分辨率、帧率和延迟由相机决定。EOS Utility、照�
 
 ## 许可证
 
-本项目自有代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。它沿用 MIT 风格的宽松授权，同时排除 Anthropic, PBC 及 LICENSE 中定义的关联主体、代表其行事的人员和相关系统。
-
-MITNC-1.0 是自定义的 source-available 许可证，不是 OSI 批准的开源许可证。GitHub 可能将其识别为 `Other`。打包包含的第三方组件继续使用各自上游许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+本项目自有代码采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第三方组件继续使用各自上游许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
