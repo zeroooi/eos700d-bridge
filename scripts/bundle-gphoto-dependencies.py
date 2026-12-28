@@ -25,6 +25,16 @@ def dependencies(binary: Path) -> list[str]:
     return found
 
 
+def rpath_dependencies(binary: Path) -> list[str]:
+    lines = run("otool", "-L", str(binary)).splitlines()[1:]
+    found = []
+    for line in lines:
+        value = line.strip().split(" (compatibility version", 1)[0]
+        if value.startswith("@rpath/"):
+            found.append(value.removeprefix("@rpath/"))
+    return found
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -68,18 +78,23 @@ def main() -> int:
         binary = binaries[cursor]
         cursor += 1
         for install_name in dependencies(binary):
-            source = Path(install_name)
-            if not source.is_file():
+            requested_path = Path(install_name)
+            if not requested_path.is_file():
                 raise SystemExit(f"Homebrew dependency is missing: {install_name}")
-            source = source.resolve()
-            destination = deps_dir / source.name
-            previous = copied.get(source.name)
+            source = requested_path.resolve()
+            # Keep the install-name used by Mach-O load commands. Homebrew
+            # commonly exposes versioned dylibs through symlinks such as
+            # libjpeg.8.dylib -> libjpeg.8.3.2.dylib. Copying only the resolved
+            # target leaves @rpath/libjpeg.8.dylib unresolved in the app.
+            load_name = requested_path.name
+            destination = deps_dir / load_name
+            previous = copied.get(load_name)
             if previous and previous != source:
                 if sha256(previous) != sha256(source):
-                    raise SystemExit(f"Conflicting dylibs share the name {source.name}")
+                    raise SystemExit(f"Conflicting dylibs share the name {load_name}")
             elif not destination.exists():
                 shutil.copy2(source, destination)
-                copied[source.name] = source
+                copied[load_name] = source
                 binaries.append(destination)
 
     # Rewrite absolute Homebrew load commands and give each object a local path
@@ -113,8 +128,21 @@ def main() -> int:
         leftovers = dependencies(binary)
         if leftovers:
             raise SystemExit(f"Unbundled absolute dependencies remain in {binary}: {leftovers}")
+        for name in rpath_dependencies(binary):
+            if not (root / "lib" / name).is_file() and not (deps_dir / name).is_file():
+                raise SystemExit(f"Unbundled @rpath dependency {name} referenced by {binary}")
 
-    print(f"Bundled {len(copied)} Homebrew dynamic libraries into {deps_dir}")
+    # install_name_tool invalidates the original Mach-O signature. Re-sign the
+    # relocated executable, libraries, and camera modules so macOS can load
+    # them when the unsigned Electron app launches the gphoto2 sidecar.
+    for binary in binaries:
+        subprocess.run(
+            ["codesign", "--force", "--sign", "-", "--timestamp=none", str(binary)],
+            check=True,
+        )
+        subprocess.run(["codesign", "--verify", "--strict", str(binary)], check=True)
+
+    print(f"Bundled and signed {len(copied)} Homebrew dynamic libraries into {deps_dir}")
     return 0
 
 

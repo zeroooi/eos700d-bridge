@@ -8,6 +8,7 @@ const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'frontend/src/App.vue'), 'utf8');
 const electron = fs.readFileSync(path.join(root, 'electron/main.cjs'), 'utf8');
 const vite = fs.readFileSync(path.join(root, 'frontend/vite.config.js'), 'utf8');
+const gphotoBundler = fs.readFileSync(path.join(root, 'scripts/bundle-gphoto-dependencies.py'), 'utf8');
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('Vue 3 frontend exposes camera controls and standard stream integrations', () => {
@@ -29,4 +30,10 @@ test('Electron launches and shuts down the FastAPI sidecar', () => {
 
 test('Vite uses relative asset paths so the packaged file URL can load Vue', () => {
   assert.match(vite, /base:\s*['"]\.\/['"]/);
+});
+
+test('gphoto bundle preserves Homebrew dylib aliases and signs relocated Mach-O files', () => {
+  assert.match(gphotoBundler, /load_name\s*=\s*requested_path\.name/);
+  assert.match(gphotoBundler, /Unbundled @rpath dependency/);
+  assert.match(gphotoBundler, /codesign.*--sign.*-/);
 });
