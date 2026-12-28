@@ -1,0 +1,59 @@
+name: CI and macOS release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install gphoto dynamic libraries
+        run: brew install gettext libtool libexif libusb jpeg-turbo
+      - name: Install dependencies
+        run: npm ci
+      - name: Run tests and shell checks
+        run: |
+          npm test
+          bash -n start.sh
+          bash -n scripts/package-macos.sh
+      - name: Build self-contained macOS package
+        if: github.event_name != 'pull_request'
+        run: npm run package:macos
+      - name: Publish release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(node -p 'require("./package.json").version')"
+          ASSETS=(
+            "dist/EOS700DBridge-v${VERSION}-macos-arm64.zip"
+            "dist/EOS700DBridge-v${VERSION}-macos-arm64.zip.sha256"
+          )
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+      - name: Upload workflow build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eos700d-bridge-macos-arm64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
