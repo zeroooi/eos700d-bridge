@@ -241,6 +241,21 @@ class GphotoCamera(CameraAdapter):
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or f"gphoto2 could not write {path}")
 
+    def _download_remote_file(self, remote_folder: str, remote_name: str, local_path: Path) -> str | None:
+        """Download a just-captured file, allowing the camera time to finish writing it."""
+        last_detail = ""
+        for attempt in range(8):
+            download = self._run([
+                f"--folder={remote_folder}", "--force-overwrite", f"--filename={local_path}",
+                f"--get-file={remote_name}",
+            ], timeout=90)
+            if download.returncode == 0 and local_path.is_file() and local_path.stat().st_size > 0:
+                return None
+            last_detail = (download.stderr.strip() or download.stdout.strip())[-800:]
+            if attempt < 7:
+                time.sleep(0.5)
+        return last_detail or f"下载 {remote_folder}/{remote_name} 后没有生成本地文件"
+
     def settings_payload(self) -> dict[str, Any]:
         paths = {"shutter": "/main/capturesettings/shutterspeed", "iso": "/main/imgsettings/iso",
                  "aperture": "/main/capturesettings/aperture", "exposureCompensation": "/main/capturesettings/exposurecompensation"}
@@ -366,15 +381,11 @@ class GphotoCamera(CameraAdapter):
                     if local_path not in files:
                         files.append(local_path)
                     continue
-                download = self._run([
-                    f"--folder={remote_folder}", f"--filename={local_path}",
-                    f"--get-file={remote_name}",
-                ], timeout=60)
-                if download.returncode == 0 and local_path.is_file() and local_path.stat().st_size > 0:
+                detail = self._download_remote_file(remote_folder, remote_name, local_path)
+                if detail is None:
                     files.append(local_path)
                 else:
                     missing_remote_paths.append(remote_path)
-                    detail = (download.stderr.strip() or download.stdout.strip())[-800:]
                     if detail:
                         fallback_details.append(detail)
             if not files or missing_remote_paths:

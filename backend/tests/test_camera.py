@@ -159,6 +159,10 @@ elif '--capture-image-and-download' in args:
     print('Keeping file /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
     print('Saving file as ' + args[args.index('--filename') + 1].replace('%C', 'CR2'))
 elif any(arg.startswith('--get-file=') for arg in args):
+    previous_downloads = [line for line in log.read_text(encoding='utf-8').splitlines() if '--get-file=' in line]
+    if len(previous_downloads) == 1:
+        print('File is still being written', file=sys.stderr)
+        raise SystemExit(1)
     filename_arg = next((arg for arg in args if arg.startswith('--filename=')), None)
     target = Path(filename_arg.split('=', 1)[1] if filename_arg else args[args.index('--filename') + 1])
     target.write_bytes(b'explicit CR2 download')
