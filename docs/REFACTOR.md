@@ -37,3 +37,5 @@ npm run desktop
 Electron Builder 已定义 macOS DMG/ZIP、Windows NSIS/portable、Linux AppImage/deb 目标。FastAPI 使用 PyInstaller onedir sidecar。运行 `scripts/build-backend.sh` 后再执行 `npm run package:desktop` 可构建当前系统产物。
 
 本阶段的真实相机适配和 Windows/Linux USB 验证仍未完成。`GphotoCamera` 使用 gphoto2 CLI 的持续 `--capture-movie` MJPEG 输出，设置和拍摄时暂停预览以释放 PTP，再恢复预览。性能、PTP 争用与不同 EOS 固件必须在连接相机时验证。RAW 所见即所得处理使用 rawpy/LibRaw，并须在各平台用 CR2 样本验证解码和色彩结果。不要把模拟测试通过表述成实机通过。
+
+CI 在 Windows 上跳过旧版 Node 服务中依赖 POSIX shebang 的 gphoto2 子进程夹具。新版 FastAPI 模拟相机测试仍会在 Windows 执行。跨平台 gphoto2 连接和安装包构建尚未纳入这一阶段的 CI。

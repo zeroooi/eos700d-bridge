@@ -211,7 +211,10 @@ if (args.includes('--capture-movie')) {
   };
 }
 
-test('isolated curve API stores calibration, samples before the curve, and preserves state across restarts', { timeout: 60000 }, async t => {
+test('isolated curve API stores calibration, samples before the curve, and preserves state across restarts', {
+  timeout: 60000,
+  skip: process.platform === 'win32' ? 'legacy gphoto2 fixture uses a POSIX shebang executable' : false,
+}, async t => {
   const harness = await makeHarness(t);
   const { api, start, stop, streaming, sample } = harness;
   await start();

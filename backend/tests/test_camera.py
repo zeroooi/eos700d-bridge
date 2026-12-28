@@ -21,6 +21,7 @@ class CameraAdapterTests(unittest.TestCase):
             self.assertTrue(Path(files[0]).exists())
             self.assertEqual(Path(files[0]).suffix, '.jpg')
 
+    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
     def test_gphoto_settings_use_camera_reported_choices(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder) / 'args.log'
