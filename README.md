@@ -1,5 +1,7 @@
 # EOS 700D Bridge
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE)
+
 在 macOS 上通过 gphoto2 将 Canon EOS 700D 的 USB Live View 转为 MJPEG 和 WebSocket 视频流，提供拍摄、参数控制、区域取色、反相、校正曲线与峰值对焦。
 
 ## 目录
@@ -208,3 +210,9 @@ libgphoto2 官方支持表列出 EOS 700D 的 Image Capture、Trigger Capture、
 - [v002 Camera-Live](https://github.com/v002/v002-Camera-Live/blob/master/CAMERAS.md)
 
 USB Live View 的分辨率、帧率和延迟由相机决定。EOS Utility、照片导入或 macOS PTPCamera 可能占用设备。遇到设备占用时需退出冲突程序。服务面向可信本机应用，无鉴权，默认只监听 `127.0.0.1`，请勿直接暴露到公网。
+
+## 许可证
+
+本项目自有代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。它沿用 MIT 风格的宽松授权，同时排除 Anthropic, PBC 及 LICENSE 中定义的关联主体、代表其行事的人员和相关系统。
+
+MITNC-1.0 是自定义的 source-available 许可证，不是 OSI 批准的开源许可证。GitHub 可能将其识别为 `Other`。打包包含的第三方组件继续使用各自上游许可证，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

@@ -1,6 +1,6 @@
 # Third-party notices
 
-EOS 700D Bridge's own source code is distributed under the MIT License in `LICENSE`. The macOS release also redistributes the components below. Their own licenses continue to apply to those components. Their source is available from the linked upstream projects and release archives.
+EOS 700D Bridge's own source code is distributed under the custom MIT + NO CLAUDE License (MITNC-1.0) in `LICENSE`. This license does not replace or relicense the separate third-party components below. Their own licenses continue to apply to those components. Their source is available from the linked upstream projects and release archives.
 
 | Component | License | Upstream source |
 | --- | --- | --- |
