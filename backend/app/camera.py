@@ -316,7 +316,6 @@ class GphotoCamera(CameraAdapter):
         directory.mkdir(parents=True, exist_ok=True)
         directory = directory.resolve()
         capture_id = int(time.time() * 1000)
-        target = directory / f"EOS700D_{capture_id}.%C"
         was_streaming = self._release_stream()
         capture_target_path = "/main/settings/capturetarget"
         original_capture_target: str | None = None
@@ -331,22 +330,16 @@ class GphotoCamera(CameraAdapter):
             except RuntimeError:
                 pass
 
-            result = self._run(["--capture-image-and-download", "--keep", "--force-overwrite", "--filename", str(target)], timeout=90)
+            # Follow the same sequence used by Canon's tethering workflow. Ask the
+            # camera to capture first, wait for its ObjectAdded path, then download
+            # that object explicitly. The combined gphoto2 command can report a
+            # local path before a Canon RAW object is readable on the card.
+            result = self._run(["--capture-image"], timeout=90)
             if result.returncode != 0:
                 details = (result.stderr.strip() or result.stdout.strip())[-1200:]
                 raise RuntimeError(details or "gphoto2 capture failed")
 
             output = f"{result.stdout}\n{result.stderr}"
-            reported_paths = []
-            for line in output.splitlines():
-                marker = "Saving file as "
-                if marker in line:
-                    candidate = Path(line.split(marker, 1)[1].strip()).expanduser()
-                    if not candidate.is_absolute():
-                        candidate = directory / candidate
-                    if candidate.parent.resolve() == directory:
-                        reported_paths.append(candidate)
-
             remote_paths: list[str] = []
             for line in output.splitlines():
                 for marker in ("New file is in location ", "Keeping file "):
@@ -356,18 +349,6 @@ class GphotoCamera(CameraAdapter):
                             remote_paths.append(remote_path)
 
             files: list[Path] = []
-            for _ in range(40):
-                files = [path for path in directory.glob(f"EOS700D_{capture_id}*") if path.is_file() and path.stat().st_size > 0]
-                files.extend(path for path in reported_paths if path not in files and path.is_file() and path.stat().st_size > 0)
-                if files and (not remote_paths or len(files) >= len(remote_paths)):
-                    break
-                time.sleep(0.05)
-
-            # Some Canon bodies report a successful ``--capture-image-and-download``
-            # while only writing the remote path to stdout. Download every remote
-            # path that is still missing explicitly before considering the capture
-            # failed. This also handles RAW+JPEG captures where only one member of
-            # the pair was written by the combined gphoto2 command.
             fallback_details: list[str] = []
             missing_remote_paths: list[str] = []
             for index, remote_path in enumerate(remote_paths):
@@ -376,7 +357,7 @@ class GphotoCamera(CameraAdapter):
                 if not remote_name:
                     continue
                 suffix = Path(remote_name).suffix or ".bin"
-                local_path = reported_paths[index] if index < len(reported_paths) else directory / f"EOS700D_{capture_id}{f'_{index + 1}' if index else ''}{suffix}"
+                local_path = directory / f"EOS700D_{capture_id}{f'_{index + 1}' if index else ''}{suffix}"
                 if local_path.is_file() and local_path.stat().st_size > 0:
                     if local_path not in files:
                         files.append(local_path)

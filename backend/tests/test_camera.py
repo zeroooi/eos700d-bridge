@@ -77,10 +77,8 @@ log = Path({str(log)!r})
 args = sys.argv[1:]
 with log.open('a', encoding='utf-8') as stream:
     stream.write(json.dumps(args) + "\\n")
-if '--capture-image-and-download' in args:
-    target = args[args.index('--filename') + 1].replace('%C', 'cr2')
+if '--capture-image' in args:
     print('New file is in location /capt0000.cr2 on the camera')
-    print(f'Saving file as {{target}}')
     print('Keeping file /capt0000.cr2 on the camera')
 elif '--get-config' in args:
     print('Current: Internal RAM')
@@ -107,12 +105,12 @@ log = Path({str(log)!r})
 args = sys.argv[1:]
 with log.open('a', encoding='utf-8') as stream:
     stream.write(json.dumps(args) + "\\n")
-if '--capture-image-and-download' in args:
-    target = Path(args[args.index('--filename') + 1].replace('%C', 'cr2'))
-    target.write_bytes(b'camera raw bytes')
+if '--capture-image' in args:
     print('New file is in location /capt0000.cr2 on the camera')
-    print(f'Saving file as {{target}}')
     print('Keeping file /capt0000.cr2 on the camera')
+elif any(arg.startswith('--get-file=') for arg in args):
+    filename_arg = next(arg for arg in args if arg.startswith('--filename='))
+    Path(filename_arg.split('=', 1)[1]).write_bytes(b'camera raw bytes')
 elif '--get-config' in args:
     print('Current: Internal RAM')
     print('Choice: 0 Internal RAM')
@@ -127,11 +125,9 @@ elif '--get-config' in args:
             self.assertEqual(saved.suffix, '.cr2')
             self.assertEqual(saved.read_bytes(), b'camera raw bytes')
             commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
-            capture_command = next(command for command in commands if '--capture-image-and-download' in command)
+            capture_command = next(command for command in commands if '--capture-image' in command)
             delete_command = next(command for command in commands if any(arg.startswith('--delete-file=') for arg in command))
-            self.assertIn('--keep', capture_command)
-            self.assertNotIn('--no-keep', capture_command)
-            self.assertTrue(capture_command[capture_command.index('--filename') + 1].endswith('.%C'))
+            self.assertEqual(capture_command, ['--capture-image'])
             self.assertEqual(commands[1], ['--set-config', '/main/settings/capturetarget=Memory card'])
             self.assertIn('--folder=/', delete_command)
             self.assertIn('--delete-file=capt0000.cr2', delete_command)
@@ -153,11 +149,9 @@ if '--get-config' in args:
     print('Current: Internal RAM')
     print('Choice: 0 Internal RAM')
     print('Choice: 1 Memory card')
-elif '--capture-image-and-download' in args:
+elif '--capture-image' in args:
     print('New file is in location /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
-    print('Saving file as ' + args[args.index('--filename') + 1].replace('%C', 'CR2'))
     print('Keeping file /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
-    print('Saving file as ' + args[args.index('--filename') + 1].replace('%C', 'CR2'))
 elif any(arg.startswith('--get-file=') for arg in args):
     previous_downloads = [line for line in log.read_text(encoding='utf-8').splitlines() if '--get-file=' in line]
     if len(previous_downloads) == 1:
