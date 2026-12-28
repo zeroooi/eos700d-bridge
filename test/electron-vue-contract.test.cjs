@@ -7,6 +7,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const app = fs.readFileSync(path.join(root, 'frontend/src/App.vue'), 'utf8');
 const electron = fs.readFileSync(path.join(root, 'electron/main.cjs'), 'utf8');
+const vite = fs.readFileSync(path.join(root, 'frontend/vite.config.js'), 'utf8');
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('Vue 3 frontend exposes camera controls and standard stream integrations', () => {
@@ -24,4 +25,8 @@ test('Electron launches and shuts down the FastAPI sidecar', () => {
   assert.equal(packageJson.main, 'electron/main.cjs');
   assert.ok(packageJson.devDependencies.electron);
   assert.ok(packageJson.devDependencies.vue);
+});
+
+test('Vite uses relative asset paths so the packaged file URL can load Vue', () => {
+  assert.match(vite, /base:\s*['"]\.\/['"]/);
 });

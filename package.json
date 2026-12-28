@@ -10,7 +10,7 @@
     "package:macos": "bash scripts/package-macos.sh",
     "test": "node --test && npm run test:python",
     "dev:frontend": "npm --prefix frontend run dev",
-    "build:frontend": "npm --prefix frontend run build",
+    "build:frontend": "npm --prefix frontend run build && node scripts/check-frontend-build.cjs",
     "test:python": "bash scripts/test-python.sh",
     "test:refactor": "npm run test:python && npm run build:frontend",
     "desktop": "npm run build:frontend && electron .",
