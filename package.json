@@ -1,6 +1,6 @@
 {
   "name": "eos700d-bridge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "description": "Local Canon EOS 700D live-view, camera-control and color-sampling bridge for macOS",
   "license": "SEE LICENSE IN LICENSE",

@@ -79,13 +79,13 @@ npm test
 npm run package:macos
 ```
 
-脚本会下载 Node.js 22 LTS arm64 运行时、安装生产 npm 依赖、预编译照片渲染器、收集并重定位 gphoto2 的 Homebrew 动态库，执行相机后端离线冒烟检查，最后生成 `dist/EOS700DBridge-v0.1.0-macos-arm64.zip` 与 SHA-256 校验文件。包内不包含 `.runtime`、`captures` 或本机照片。
+脚本会下载 Node.js 22 LTS arm64 运行时、安装生产 npm 依赖、预编译照片渲染器、收集并重定位 gphoto2 的 Homebrew 动态库，执行相机后端离线冒烟检查，最后生成 `dist/EOS700DBridge-v0.1.1-macos-arm64.zip` 与 SHA-256 校验文件。包内不包含 `.runtime`、`captures` 或本机照片。
 
 GitHub Actions 在 `main` 与 Pull Request 上运行测试。推送符合 `v*` 的标签后，Actions 会在 Apple Silicon macOS runner 上构建并自动发布 ZIP 与校验文件。发布新版本时先更新 `package.json` 的版本号和 README 中相应文件名，再推送提交并创建匹配标签，例如
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 手动运行工作流会生成一个可下载的 CI artifact，但正式 Releases 由版本标签触发。默认部署方式是单机本地使用。不要将无鉴权服务绑定到公网；若在受控局域网中部署，需显式设置 `HOST`、配置访问控制和防火墙，并由部署方承担网络安全责任。
