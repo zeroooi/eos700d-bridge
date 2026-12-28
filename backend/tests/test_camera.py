@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -67,9 +68,109 @@ if '--get-config' in sys.argv:
     @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
     def test_gphoto_capture_reports_success_without_a_downloaded_file(self):
         with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'commands.jsonl'
             fake = Path(folder) / 'gphoto-no-download'
-            fake.write_text('#!/bin/sh\nprintf "capture completed without saving output\\n"\n')
+            fake.write_text(f'''#!{os.sys.executable}
+import json, sys
+from pathlib import Path
+log = Path({str(log)!r})
+args = sys.argv[1:]
+with log.open('a', encoding='utf-8') as stream:
+    stream.write(json.dumps(args) + "\\n")
+if '--capture-image-and-download' in args:
+    target = args[args.index('--filename') + 1].replace('%C', 'cr2')
+    print('New file is in location /capt0000.cr2 on the camera')
+    print(f'Saving file as {{target}}')
+    print('Keeping file /capt0000.cr2 on the camera')
+elif '--get-config' in args:
+    print('Current: Internal RAM')
+    print('Choice: 0 Internal RAM')
+    print('Choice: 1 Memory card')
+''')
             fake.chmod(0o755)
             camera = GphotoCamera(str(fake))
-            with self.assertRaisesRegex(RuntimeError, '没有找到照片文件'):
+            with self.assertRaisesRegex(RuntimeError, '电脑端没有找到照片文件.*相机原片仍保留'):
                 camera.capture(Path(folder))
+            commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+            self.assertFalse(any(any(arg.startswith('--delete-file=') for arg in command) for command in commands))
+            self.assertEqual(commands[-1], ['--set-config', '/main/settings/capturetarget=Internal RAM'])
+
+    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
+    def test_gphoto_capture_verifies_local_raw_before_deleting_camera_original(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'commands.jsonl'
+            fake = Path(folder) / 'gphoto-capture'
+            fake.write_text(f'''#!{os.sys.executable}
+import json, sys
+from pathlib import Path
+log = Path({str(log)!r})
+args = sys.argv[1:]
+with log.open('a', encoding='utf-8') as stream:
+    stream.write(json.dumps(args) + "\\n")
+if '--capture-image-and-download' in args:
+    target = Path(args[args.index('--filename') + 1].replace('%C', 'cr2'))
+    target.write_bytes(b'camera raw bytes')
+    print('New file is in location /capt0000.cr2 on the camera')
+    print(f'Saving file as {{target}}')
+    print('Keeping file /capt0000.cr2 on the camera')
+elif '--get-config' in args:
+    print('Current: Internal RAM')
+    print('Choice: 0 Internal RAM')
+    print('Choice: 1 Memory card')
+''')
+            fake.chmod(0o755)
+            camera = GphotoCamera(str(fake))
+            files = camera.capture(Path(folder))
+
+            self.assertEqual(len(files), 1)
+            saved = Path(files[0])
+            self.assertEqual(saved.suffix, '.cr2')
+            self.assertEqual(saved.read_bytes(), b'camera raw bytes')
+            commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+            capture_command = next(command for command in commands if '--capture-image-and-download' in command)
+            delete_command = next(command for command in commands if any(arg.startswith('--delete-file=') for arg in command))
+            self.assertIn('--keep', capture_command)
+            self.assertNotIn('--no-keep', capture_command)
+            self.assertTrue(capture_command[capture_command.index('--filename') + 1].endswith('.%C'))
+            self.assertEqual(commands[1], ['--set-config', '/main/settings/capturetarget=Memory card'])
+            self.assertIn('--folder=/', delete_command)
+            self.assertIn('--delete-file=capt0000.cr2', delete_command)
+            self.assertEqual(commands[-1], ['--set-config', '/main/settings/capturetarget=Internal RAM'])
+
+    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
+    def test_gphoto_capture_falls_back_to_explicit_download_before_camera_delete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / 'commands.jsonl'
+            fake = Path(folder) / 'gphoto-explicit-download'
+            fake.write_text(f'''#!{os.sys.executable}
+import json, sys
+from pathlib import Path
+log = Path({str(log)!r})
+args = sys.argv[1:]
+with log.open('a', encoding='utf-8') as stream:
+    stream.write(json.dumps(args) + "\\n")
+if '--get-config' in args:
+    print('Current: Internal RAM')
+    print('Choice: 0 Internal RAM')
+    print('Choice: 1 Memory card')
+elif '--capture-image-and-download' in args:
+    print('New file is in location /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
+    print('Saving file as ' + args[args.index('--filename') + 1].replace('%C', 'CR2'))
+    print('Keeping file /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
+elif any(arg.startswith('--get-file=') for arg in args):
+    target = Path(args[args.index('--filename') + 1])
+    target.write_bytes(b'explicit CR2 download')
+''')
+            fake.chmod(0o755)
+            camera = GphotoCamera(str(fake))
+            files = camera.capture(Path(folder))
+
+            saved = Path(files[0])
+            self.assertEqual(saved.suffix, '.CR2')
+            self.assertEqual(saved.read_bytes(), b'explicit CR2 download')
+            commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+            download = next(command for command in commands if any(arg.startswith('--get-file=') for arg in command))
+            delete = next(command for command in commands if any(arg.startswith('--delete-file=') for arg in command))
+            self.assertIn('--folder=/store_00020001/DCIM/100CANON', download)
+            self.assertIn('--get-file=IMG_9402.CR2', download)
+            self.assertIn('--delete-file=IMG_9402.CR2', delete)

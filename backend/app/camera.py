@@ -6,6 +6,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from posixpath import basename, dirname
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -298,21 +299,101 @@ class GphotoCamera(CameraAdapter):
 
     def capture(self, directory: Path, frame: Image.Image | None = None) -> list[str]:
         directory.mkdir(parents=True, exist_ok=True)
+        directory = directory.resolve()
         capture_id = int(time.time() * 1000)
-        target = directory / f"EOS700D_{capture_id}_%C"
+        target = directory / f"EOS700D_{capture_id}.%C"
         was_streaming = self._release_stream()
+        capture_target_path = "/main/settings/capturetarget"
+        original_capture_target: str | None = None
+        capture_target_change_attempted = False
         try:
-            result = self._run(["--capture-image-and-download", "--no-keep", "--force-overwrite", "--filename", str(target)], timeout=90)
+            try:
+                capture_target = self._get_config(capture_target_path)
+                original_capture_target = capture_target["value"]
+                if original_capture_target != "Memory card" and "Memory card" in capture_target["choices"]:
+                    capture_target_change_attempted = True
+                    self._set_config(capture_target_path, "Memory card")
+            except RuntimeError:
+                pass
+
+            result = self._run(["--capture-image-and-download", "--keep", "--force-overwrite", "--filename", str(target)], timeout=90)
             if result.returncode != 0:
-                raise RuntimeError(result.stderr.strip() or "gphoto2 capture failed")
-            files = [path for path in directory.glob(f"EOS700D_{capture_id}_*") if path.is_file() and path.stat().st_size > 0]
-            if not files:
                 details = (result.stderr.strip() or result.stdout.strip())[-1200:]
+                raise RuntimeError(details or "gphoto2 capture failed")
+
+            output = f"{result.stdout}\n{result.stderr}"
+            reported_paths = []
+            for line in output.splitlines():
+                marker = "Saving file as "
+                if marker in line:
+                    candidate = Path(line.split(marker, 1)[1].strip()).expanduser()
+                    if not candidate.is_absolute():
+                        candidate = directory / candidate
+                    if candidate.parent.resolve() == directory:
+                        reported_paths.append(candidate)
+
+            remote_paths: list[str] = []
+            for line in output.splitlines():
+                for marker in ("New file is in location ", "Keeping file "):
+                    if marker in line and " on the camera" in line:
+                        remote_path = line.split(marker, 1)[1].split(" on the camera", 1)[0].strip()
+                        if remote_path and remote_path not in remote_paths:
+                            remote_paths.append(remote_path)
+
+            files: list[Path] = []
+            for _ in range(20):
+                files = [path for path in directory.glob(f"EOS700D_{capture_id}*") if path.is_file() and path.stat().st_size > 0]
+                files.extend(path for path in reported_paths if path not in files and path.is_file() and path.stat().st_size > 0)
+                if files:
+                    break
+                time.sleep(0.05)
+
+            fallback_details = ""
+            if not files:
+                for index, remote_path in enumerate(remote_paths):
+                    remote_folder = dirname(remote_path.rstrip("/")) or "/"
+                    remote_name = basename(remote_path.rstrip("/"))
+                    if not remote_name:
+                        continue
+                    suffix = Path(remote_name).suffix or ".bin"
+                    local_path = directory / f"EOS700D_{capture_id}{f'_{index + 1}' if index else ''}{suffix}"
+                    download = self._run([
+                        f"--folder={remote_folder}", "--filename", str(local_path),
+                        f"--get-file={remote_name}",
+                    ], timeout=60)
+                    if download.returncode == 0 and local_path.is_file() and local_path.stat().st_size > 0:
+                        files.append(local_path)
+                    else:
+                        detail = (download.stderr.strip() or download.stdout.strip())[-800:]
+                        if detail:
+                            fallback_details = detail
+            if not files:
+                details = output.strip()[-1200:]
+                details = "\n".join(part for part in (details, fallback_details) if part)
                 suffix = f"\n{details}" if details else ""
-                raise RuntimeError(f"gphoto2 已返回拍摄完成，但保存目录中没有找到照片文件。{suffix}")
+                raise RuntimeError(f"gphoto2 报告拍摄完成，但电脑端没有找到照片文件。相机原片仍保留在相机中。{suffix}")
+            if not remote_paths:
+                saved = ", ".join(str(path) for path in files)
+                raise RuntimeError(f"照片已传输到电脑：{saved}。无法确认相机原片位置，因此暂未删除卡内原片。")
+
+            for remote_path in remote_paths:
+                remote_folder = dirname(remote_path.rstrip("/")) or "/"
+                remote_name = basename(remote_path.rstrip("/"))
+                if not remote_name:
+                    continue
+                deletion = self._run([f"--folder={remote_folder}", f"--delete-file={remote_name}"], timeout=30)
+                if deletion.returncode != 0:
+                    details = (deletion.stderr.strip() or deletion.stdout.strip())[-800:]
+                    suffix = f" {details}" if details else ""
+                    saved = ", ".join(str(path) for path in files)
+                    raise RuntimeError(f"照片已保存到电脑：{saved}，但相机原片未能删除。{suffix}")
             return [str(path) for path in files]
         finally:
-            self._resume_stream(was_streaming)
+            try:
+                if capture_target_change_attempted and original_capture_target:
+                    self._set_config(capture_target_path, original_capture_target)
+            finally:
+                self._resume_stream(was_streaming)
 
 
 def create_camera() -> CameraAdapter:

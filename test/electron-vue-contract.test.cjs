@@ -11,6 +11,7 @@ const vite = fs.readFileSync(path.join(root, 'frontend/vite.config.js'), 'utf8')
 const gphotoBundler = fs.readFileSync(path.join(root, 'scripts/bundle-gphoto-dependencies.py'), 'utf8');
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const preload = fs.readFileSync(path.join(root, 'electron/preload.cjs'), 'utf8');
+const styles = fs.readFileSync(path.join(root, 'frontend/src/style.css'), 'utf8');
 
 test('Vue 3 frontend exposes camera controls and standard stream integrations', () => {
   assert.match(app, /createApp|<template>/);
@@ -47,4 +48,14 @@ test('Electron provides the native capture directory chooser to Vue securely', (
   assert.match(app, /选择照片保存位置/);
   assert.match(app, /captureDialogError/);
   assert.match(app, /rememberDirectory:\s*rememberCaptureDirectory\.value/);
+});
+
+test('macOS uses native hiddenInset titlebar with an equal traffic-light inset and draggable topbar', () => {
+  assert.match(electron, /process\.platform === 'darwin'[\s\S]*titleBarStyle:\s*'hiddenInset'/);
+  assert.match(electron, /trafficLightPosition:\s*\{\s*x:\s*18,\s*y:\s*18\s*\}/);
+  assert.doesNotMatch(electron, /frame:\s*false/);
+  assert.match(preload, /platform:\s*process\.platform/);
+  assert.match(app, /macOSHiddenTitlebar/);
+  assert.match(styles, /\.shell\.macos-hidden-titlebar \.topbar\{[^}]*-webkit-app-region:drag/);
+  assert.match(styles, /\.shell\.macos-hidden-titlebar \.topbar button[^{}]*\{[^}]*-webkit-app-region:no-drag/);
 });

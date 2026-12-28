@@ -19,3 +19,6 @@
 .capture-dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:24px;padding-top:16px;border-top:1px solid #fff1}
 .capture-confirm{padding:10px 17px;border-radius:10px;background:var(--accent);color:#10110b;font-size:12px;font-weight:700}
 .capture-confirm:disabled{opacity:.42;cursor:not-allowed}
+.shell.macos-hidden-titlebar{padding-top:44px}
+.shell.macos-hidden-titlebar .topbar{min-height:42px;padding-left:58px;-webkit-app-region:drag;-webkit-user-select:none}
+.shell.macos-hidden-titlebar .topbar button,.shell.macos-hidden-titlebar .topbar a,.shell.macos-hidden-titlebar .topbar input,.shell.macos-hidden-titlebar .topbar select,.shell.macos-hidden-titlebar .topbar textarea,.shell.macos-hidden-titlebar .topbar [role="button"]{-webkit-app-region:no-drag}

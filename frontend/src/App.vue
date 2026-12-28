@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { imageLayout, pointInFrame, regionStyle } from './coordinates.js';
 
 const API = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8787';
+const macOSHiddenTitlebar = window.eosBridge?.platform === 'darwin';
 const status = ref({ streaming: false, streamWanted: false, backend: 'mock', processing: {} });
 const cameraSettings = ref({});
 const focusSettings = ref({});
@@ -222,7 +223,7 @@ onBeforeUnmount(() => { clearInterval(refreshTimer); clearInterval(sampleTimer);
 </script>
 
 <template>
-  <main class="shell">
+  <main class="shell" :class="{ 'macos-hidden-titlebar': macOSHiddenTitlebar }">
     <header class="topbar"><div class="brand"><span class="brand-mark"><i></i></span><div><p class="eyebrow">CAMERA BRIDGE · 01</p><h1>Canon EOS 700D</h1></div></div><div class="session-state"><span class="state-indicator" :class="{active: status.streaming}"></span><span>{{ status.streaming ? '实时取景中' : reconnecting ? '正在重连' : '已停止' }}</span></div></header>
     <div class="workspace">
       <section class="left-column">

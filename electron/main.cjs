@@ -79,6 +79,10 @@ async function createWindow() {
     minWidth: 980,
     minHeight: 720,
     backgroundColor: '#050505',
+    ...(process.platform === 'darwin' ? {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 18, y: 18 },
+    } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
