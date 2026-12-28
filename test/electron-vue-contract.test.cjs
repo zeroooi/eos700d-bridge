@@ -1,0 +1,27 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'frontend/src/App.vue'), 'utf8');
+const electron = fs.readFileSync(path.join(root, 'electron/main.cjs'), 'utf8');
+const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+
+test('Vue 3 frontend exposes camera controls and standard stream integrations', () => {
+  assert.match(app, /createApp|<template>/);
+  assert.match(app, /stream\.mjpg/);
+  assert.match(app, /WebSocket/);
+  assert.match(app, /api\/camera\/capture/);
+  assert.match(app, /api\/sample/);
+});
+
+test('Electron launches and shuts down the FastAPI sidecar', () => {
+  assert.match(electron, /uvicorn/);
+  assert.match(electron, /backendProcess\.kill/);
+  assert.match(electron, /api\/health/);
+  assert.equal(packageJson.main, 'electron/main.cjs');
+  assert.ok(packageJson.devDependencies.electron);
+  assert.ok(packageJson.devDependencies.vue);
+});

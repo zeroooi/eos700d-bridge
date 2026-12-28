@@ -36,59 +36,49 @@
 
 ## 从源码开发
 
-开发环境需要 Apple Silicon Mac、Node.js 20 或更高版本和 npm。源码运行「所见即所得」处理时需要 Xcode Command Line Tools 提供的 `swiftc` 与 macOS ImageIO。仓库内的 gphoto2 为 arm64 版本，开发机需要提供其依赖库，或使用 Homebrew 安装 `gettext`、`libtool`、`libexif`、`libusb` 和 `jpeg-turbo`。
+当前分支开始迁移到 Electron + Vue 3 + FastAPI。Node.js 22、npm 和 Python 3.12 或更高版本用于开发，FastAPI sidecar 默认运行模拟相机，因此 UI 和接口可以离线开发。详细架构、测试方法和实机验证边界见 [重构开发说明](docs/REFACTOR.md)。
 
 ```bash
-cd eos700d-bridge
 npm ci
-./start.sh
+python3 -m venv backend/.venv
+backend/.venv/bin/pip install -r backend/requirements-dev.txt
+EOS_CAMERA_BACKEND=mock npm start
 ```
 
-页面位于 <http://127.0.0.1:8787/>。启动脚本只结束工作目录属于本项目的旧服务进程，不会停止其他 Node 服务。它会检查依赖与相机响应，再启动服务。相机未连接时只显示提醒，不阻止网页服务启动。
+`npm start` 会构建 Vue 前端并启动 Electron 桌面窗口，Electron 再启动本机 FastAPI 服务。开发时也可运行 `npm run dev:frontend` 使用 Vite 热更新。测试命令为 `npm test`，会运行现有 Node 测试和模拟相机 FastAPI 测试。
 
-常用开发命令
-
-```bash
-npm test                         # 运行自动化测试
-CAMERA_AUTOSTART=0 ./start.sh    # 不自动开始实时取景
-PORT=8788 ./start.sh             # 改用 8788 端口
-GPHOTO2_BIN=/opt/homebrew/bin/gphoto2 npm start # 使用指定 gphoto2
-```
+兼容旧版浏览器服务的脚本仍保留为 `./start.sh`，它启动原有 Node.js HTTP 服务。新桌面应用的前端和 API 实现位于 `frontend/` 与 `backend/`。
 
 项目结构
 
 ```text
-public/                  浏览器界面
-src/                     视频帧、曲线和拍摄处理模块
-scripts/render-photo.swift  全尺寸照片渲染器源码
-vendor/gphoto2/          Apple Silicon gphoto2 与相机模块
-test/                    离线单元和界面契约测试
-start.sh                 依赖检查、旧进程清理和启动入口
+frontend/                 Vue 3 + Vite 桌面前端
+electron/                 Electron 主进程和 FastAPI 生命周期
+backend/app/              FastAPI、相机适配器和处理逻辑
+backend/tests/            FastAPI 与模拟相机离线测试
+scripts/                  sidecar 构建、打包和冒烟测试
+test/                     Node、前端契约和画面坐标测试
+public/、src/、server.js   旧版 Web 服务，重构期间保留作对照
 ```
 
-`.runtime/processing.json` 在本地持久化曲线取样点与处理状态。它不会进入 Git 或发布 ZIP。相机连接、实时画面、曝光写入和拍摄下载需要实体相机，自动测试使用模拟命令和合成帧。
+重构期间新旧实现并存。发版前需完成真实 EOS 700D 的 macOS 回归，以及 Windows/Linux 原生 gphoto2 依赖构建和设备验证。
 
 ## 构建与发布
 
-本地打包需要 Apple Silicon Mac、Xcode Command Line Tools、Homebrew 动态库、Node.js/npm、Python 3、`rsync` 与系统构建工具。安装所需 Homebrew 库后运行
+本分支使用 Electron Builder 打包桌面应用。macOS 需要 Xcode Command Line Tools 和用于收集 gphoto2 动态库的 Homebrew 依赖。Windows 与 Linux 还需要各自平台的 gphoto2 bundle，并通过 `GPHOTO2_DIST` 指定。
 
 ```bash
 brew install gettext libtool libexif libusb jpeg-turbo
 npm ci
+python3 -m venv backend/.venv
+backend/.venv/bin/pip install -r backend/requirements-dev.txt
 npm test
-npm run package:macos
+npm run package:desktop
 ```
 
-脚本会下载 Node.js 22 LTS arm64 运行时、安装生产 npm 依赖、预编译照片渲染器、收集并重定位 gphoto2 的 Homebrew 动态库，执行相机后端离线冒烟检查，最后生成 `dist/EOS700DBridge-v0.1.1-macos-arm64.zip` 与 SHA-256 校验文件。包内不包含 `.runtime`、`captures` 或本机照片。
+构建脚本先生成 Vue 静态资源和 PyInstaller FastAPI sidecar，启动 sidecar 运行模拟相机冒烟测试，再将 Electron 和原生依赖封装为当前系统的安装包。Electron Builder 配置了 macOS DMG/ZIP、Windows NSIS/portable 和 Linux AppImage/deb 目标。
 
-GitHub Actions 在 `main` 与 Pull Request 上运行测试。推送符合 `v*` 的标签后，Actions 会在 Apple Silicon macOS runner 上构建并自动发布 ZIP 与校验文件。发布新版本时先更新 `package.json` 的版本号和 README 中相应文件名，再推送提交并创建匹配标签，例如
-
-```bash
-git tag v0.1.1
-git push origin v0.1.1
-```
-
-手动运行工作流会生成一个可下载的 CI artifact，但正式 Releases 由版本标签触发。默认部署方式是单机本地使用。不要将无鉴权服务绑定到公网；若在受控局域网中部署，需显式设置 `HOST`、配置访问控制和防火墙，并由部署方承担网络安全责任。
+GitHub Actions 在 macOS、Windows、Linux runner 上运行无硬件测试和前端构建。目前该 CI 还没有发布跨平台安装包；Windows/Linux 上的 gphoto2 发行包和 EOS 700D 硬件兼容性仍需补齐。当前 GitHub Release `v0.1.1` 仍是旧版 macOS Node.js Web 服务包。
 
 ## 故障排查
 

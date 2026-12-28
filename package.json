@@ -1,14 +1,21 @@
 {
   "name": "eos700d-bridge",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": false,
   "description": "Local Canon EOS 700D live-view, camera-control and color-sampling bridge for macOS",
   "license": "SEE LICENSE IN LICENSE",
-  "main": "server.js",
+  "main": "electron/main.cjs",
   "scripts": {
-    "start": "node server.js",
+    "start": "npm run build:frontend && electron .",
     "package:macos": "bash scripts/package-macos.sh",
-    "test": "node --test"
+    "test": "node --test && npm run test:python",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "test:python": "bash scripts/test-python.sh",
+    "test:refactor": "npm run test:python && npm run build:frontend",
+    "desktop": "npm run build:frontend && electron .",
+    "package:desktop": "npm run build:frontend && bash scripts/build-backend.sh && bash scripts/prepare-desktop-resources.sh && electron-builder",
+    "start:legacy": "node server.js"
   },
   "engines": {
     "node": ">=20"
@@ -16,5 +23,57 @@
   "dependencies": {
     "jpeg-js": "^0.4.4",
     "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "electron": "^40.0.0",
+    "electron-builder": "^26.0.12",
+    "vite": "^7.2.0",
+    "vue": "^3.5.0",
+    "@vitejs/plugin-vue": "^6.0.0"
+  },
+  "build": {
+    "appId": "com.zeroooi.eos700dbridge",
+    "productName": "EOS 700D Bridge",
+    "asar": true,
+    "directories": {
+      "output": "release-build"
+    },
+    "files": [
+      "electron/**/*",
+      "frontend/dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "backend/dist/eos700d-backend",
+        "to": "backend/dist/eos700d-backend"
+      },
+      {
+        "from": "backend/dist/eos700d-native/vendor/gphoto2",
+        "to": "vendor/gphoto2"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.photography",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "linux": {
+      "category": "Graphics",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    },
+    "npmRebuild": false,
+    "electronDist": "node_modules/electron/dist"
   }
 }

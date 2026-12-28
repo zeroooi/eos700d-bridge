@@ -5,3 +5,15 @@ captures/
 .runtime/
 dist/
 vendor/gphoto2/lib/deps/
+backend/.venv/
+backend/dist/*
+!backend/dist/.gitkeep
+
+backend/build/
+backend/dist/eos700d-backend/
+frontend/node_modules/
+frontend/dist/
+release-build/
+
+__pycache__/
+*.py[cod]
