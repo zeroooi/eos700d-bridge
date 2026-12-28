@@ -11,7 +11,8 @@ from backend.app.main import BridgeState, create_app
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.state = BridgeState(MockCamera(320, 240), Path(self.temp.name))
+        root = Path(self.temp.name)
+        self.state = BridgeState(MockCamera(320, 240), root, root / 'processing.json')
         self.client = TestClient(create_app(self.state))
 
     def tearDown(self):
@@ -44,6 +45,37 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json()['backend'], 'mock')
         self.assertFalse(response.json()['streaming'])
 
+    def test_capture_directory_is_selected_per_shot_and_remembers_opt_in(self):
+        selected = Path(self.temp.name) / 'selected photos'
+        selected.mkdir()
+        initial = self.client.get('/api/capture-directory').json()['defaultDirectory']
+        self.assertEqual(initial, self.temp.name)
+
+        capture = self.client.post('/api/camera/capture', json={
+            'mode': 'original', 'directory': str(selected), 'rememberDirectory': False,
+        })
+        self.assertEqual(capture.status_code, 200, capture.text)
+        saved_file = Path(capture.json()['files'][0])
+        self.assertEqual(saved_file.parent, selected.resolve())
+        self.assertTrue(saved_file.is_file())
+        self.assertEqual(self.client.get('/api/capture-directory').json()['defaultDirectory'], initial)
+
+        remembered = self.client.post('/api/camera/capture', json={
+            'mode': 'original', 'directory': str(selected), 'rememberDirectory': True,
+        })
+        self.assertEqual(remembered.status_code, 200, remembered.text)
+        self.assertEqual(self.client.get('/api/capture-directory').json()['defaultDirectory'], str(selected.resolve()))
+        restored = BridgeState(MockCamera(120, 90), Path(self.temp.name), self.state.settings_path)
+        self.assertEqual(restored.download_dir, selected.resolve())
+
+    def test_capture_rejects_missing_save_directory_before_shutter(self):
+        missing = Path(self.temp.name) / 'does-not-exist'
+        response = self.client.post('/api/camera/capture', json={
+            'mode': 'original', 'directory': str(missing),
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.state.camera.frame_index, 0)
+
     def test_mock_stream_and_region_sampling(self):
         response = self.client.post('/api/stream/start')
         self.assertEqual(response.status_code, 200)
@@ -72,9 +104,8 @@ class ApiTests(unittest.TestCase):
     def test_processing_configuration_persists_for_next_app_instance(self):
         response = self.client.post('/api/processing', json={'invert': True, 'curveMode': 'luminance'})
         self.assertEqual(response.status_code, 200)
-        next_state = BridgeState(MockCamera(120, 90), Path(self.temp.name))
-        next_state.settings_path = self.state.settings_path
-        restored = BridgeState(MockCamera(120, 90), Path(self.temp.name))
+        next_state = BridgeState(MockCamera(120, 90), Path(self.temp.name), self.state.settings_path)
+        restored = BridgeState(MockCamera(120, 90), Path(self.temp.name), self.state.settings_path)
         self.assertEqual(restored.settings_path, next_state.settings_path)
         self.assertTrue(restored.processing['invert'])
         self.assertEqual(restored.processing['curveMode'], 'luminance')
@@ -89,5 +120,6 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(capture.json()['files']), 1)
         self.assertEqual(len(capture.json()['processedFiles']), 1)
         self.assertTrue(Path(capture.json()['files'][0]).exists())
+        self.assertEqual(Path(capture.json()['files'][0]).parent, Path(self.temp.name).resolve())
         self.assertTrue(Path(capture.json()['processedFiles'][0]).exists())
         self.assertNotEqual(Path(capture.json()['files'][0]).read_bytes(), Path(capture.json()['processedFiles'][0]).read_bytes())

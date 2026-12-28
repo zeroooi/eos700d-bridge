@@ -305,7 +305,12 @@ class GphotoCamera(CameraAdapter):
             result = self._run(["--capture-image-and-download", "--no-keep", "--force-overwrite", "--filename", str(target)], timeout=90)
             if result.returncode != 0:
                 raise RuntimeError(result.stderr.strip() or "gphoto2 capture failed")
-            return [str(path) for path in directory.glob(f"EOS700D_{capture_id}_*") if path.is_file()]
+            files = [path for path in directory.glob(f"EOS700D_{capture_id}_*") if path.is_file() and path.stat().st_size > 0]
+            if not files:
+                details = (result.stderr.strip() or result.stdout.strip())[-1200:]
+                suffix = f"\n{details}" if details else ""
+                raise RuntimeError(f"gphoto2 已返回拍摄完成，但保存目录中没有找到照片文件。{suffix}")
+            return [str(path) for path in files]
         finally:
             self._resume_stream(was_streaming)
 

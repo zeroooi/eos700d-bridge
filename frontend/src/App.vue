@@ -8,6 +8,12 @@ const cameraSettings = ref({});
 const focusSettings = ref({});
 const captureMode = ref('original');
 const captureResult = ref('就绪');
+const captureDialogOpen = ref(false);
+const captureDirectory = ref('');
+const defaultCaptureDirectory = ref('');
+const rememberCaptureDirectory = ref(false);
+const captureBusy = ref(false);
+const captureDialogError = ref('');
 const error = ref('');
 const processingResult = ref('预览保持原始画面');
 const region = ref(null);
@@ -62,12 +68,13 @@ async function refresh() {
 
 async function loadControls() {
   try {
-    const [settings, focus, current, savedMode] = await Promise.all([
-      request('/api/camera/settings'), request('/api/camera/focus'), request('/api/processing'), request('/api/capture-mode'),
+    const [settings, focus, current, savedMode, savedDirectory] = await Promise.all([
+      request('/api/camera/settings'), request('/api/camera/focus'), request('/api/processing'), request('/api/capture-mode'), request('/api/capture-directory'),
     ]);
     cameraSettings.value = settings.settings || {};
     focusSettings.value = focus.focus || {};
     captureMode.value = savedMode.captureMode === 'wysiwyg' ? 'wysiwyg' : 'original';
+    defaultCaptureDirectory.value = savedDirectory.defaultDirectory || '';
     processing.value = { ...processing.value, ...(current.processing || current) };
     controlsLoaded.value = true;
   } catch (e) { error.value = e.message; }
@@ -158,15 +165,49 @@ async function selectCaptureMode(mode) {
   try { await request('/api/capture-mode', { method: 'POST', body: JSON.stringify({ mode }) }); }
   catch (e) { error.value = e.message; }
 }
-async function capture() {
+async function openCaptureDialog() {
+  if (captureBusy.value) return;
+  try {
+    const savedDirectory = await request('/api/capture-directory');
+    defaultCaptureDirectory.value = savedDirectory.defaultDirectory || '';
+    captureDirectory.value = defaultCaptureDirectory.value;
+    rememberCaptureDirectory.value = false;
+    captureDialogError.value = '';
+    captureDialogOpen.value = true;
+  } catch (e) { error.value = e.message; }
+}
+async function browseCaptureDirectory() {
+  try {
+    if (!window.eosBridge?.chooseCaptureDirectory) throw new Error('文件夹选择器仅能在 EOS 700D Bridge 桌面应用中使用');
+    const selected = await window.eosBridge.chooseCaptureDirectory(captureDirectory.value || defaultCaptureDirectory.value);
+    if (selected) captureDirectory.value = selected;
+  } catch (e) { captureDialogError.value = e.message; }
+}
+function closeCaptureDialog() {
+  if (!captureBusy.value) captureDialogOpen.value = false;
+}
+async function captureSelectedDirectory() {
+  if (!captureDirectory.value || captureBusy.value) return;
+  captureBusy.value = true;
   captureResult.value = '拍摄中…';
   try {
-    const result = await request('/api/camera/capture', { method: 'POST', body: JSON.stringify({ mode: captureMode.value }) });
-    const lines = [`已保存至 ${result.directory || '下载目录'}`];
+    const result = await request('/api/camera/capture', { method: 'POST', body: JSON.stringify({
+      mode: captureMode.value,
+      directory: captureDirectory.value,
+      rememberDirectory: rememberCaptureDirectory.value,
+    }) });
+    const lines = [`已保存至 ${result.directory}`];
     if (result.processedFiles?.length) lines.push('处理后的照片', ...result.processedFiles);
     if (result.files?.length) lines.push('相机原片', ...result.files);
     captureResult.value = lines.join('\n');
-  } catch (e) { captureResult.value = e.message; }
+    captureDialogError.value = '';
+    if (rememberCaptureDirectory.value) defaultCaptureDirectory.value = result.directory;
+    captureDialogOpen.value = false;
+  } catch (e) {
+    captureResult.value = e.message;
+    captureDialogError.value = e.message;
+  }
+  finally { captureBusy.value = false; }
 }
 
 onMounted(async () => {
@@ -194,7 +235,18 @@ onBeforeUnmount(() => { clearInterval(refreshTimer); clearInterval(sampleTimer);
         </section>
         <details class="panel disclosure" :open="processingOpen" @toggle="processingOpen = $event.target.open"><summary><span class="summary-icon">◈</span><span><b>实时预览处理</b><small>峰值对焦、反相与校正曲线</small></span><em>⌄</em></summary><div class="disclosure-body"><div class="toggle-row"><label><input v-model="processing.focusPeaking" type="checkbox" @change="toggleProcessing('focusPeaking')"><span>峰值对焦叠层</span></label><label><input v-model="processing.invert" type="checkbox" @change="toggleProcessing('invert')"><span>反相模式</span></label><label><input v-model="processing.curveEnabled" type="checkbox" @change="toggleProcessing('curveEnabled')"><span>校正曲线</span></label></div><div class="curve-heading"><span>黑 · 灰 · 白校正</span><label><input v-model="processing.curveMode" true-value="luminance" false-value="rgb" type="checkbox" @change="writeProcessing({curveMode: processing.curveMode})"><span>RGB 同步曲线</span></label><button class="button quiet" @click="resetCurve">重置曲线</button></div><div class="curve-pickers"><button v-for="target in ['black','gray','white']" :key="target" class="button curve-picker" :class="{selected: curvePicker === target}" @click="pickCurve(target)">{{ target === 'black' ? '黑场' : target === 'gray' ? '灰场' : '白场' }}<small>{{ processing.curvePoints?.[target] ? '已取样' : '未取样' }}</small></button></div><div class="form compact"><label>峰值阈值<input v-model.number="processing.focusThreshold" type="number" min="1" max="255" @blur="numericProcessing" @keydown.enter="numericProcessing"></label><label>峰值强度<input v-model.number="processing.focusStrength" type="number" min="0.25" max="2" step="0.05" @blur="numericProcessing" @keydown.enter="numericProcessing"></label></div><div class="inline-result">{{ processingSummary }}</div></div></details>
       </section>
-      <aside class="right-column"><div class="control-heading"><div><p class="section-kicker">CAMERA CONTROLS</p><h2>拍摄控制</h2></div><span>EOS / 700D</span></div><section class="capture-action panel"><div class="capture-modes"><button :class="{selected: captureMode === 'original'}" @click="selectCaptureMode('original')">普通拍摄</button><button :class="{selected: captureMode === 'wysiwyg'}" @click="selectCaptureMode('wysiwyg')">所见即所得</button></div><button class="capture-button" @click="capture">◉ <span>拍摄</span></button><small>↓ {{ captureMode === 'wysiwyg' ? '全分辨率原片处理后另存 JPEG' : '按相机格式保存原片至下载目录' }}</small><pre>{{ captureResult }}</pre></section><section class="panel control-card"><div class="card-heading"><div><p class="section-kicker">EXPOSURE</p><h3>拍摄参数</h3></div><span>自动写入</span></div><div class="form"><label v-for="(setting, key) in cameraSettings" :key="key">{{ key === 'shutter' ? '快门' : key === 'iso' ? 'ISO' : key === 'aperture' ? '光圈' : '曝光补偿' }}<select :value="setting.value" @change="writeCameraSetting(key, $event.target.value)"><option v-for="choice in setting.choices" :key="choice" :value="choice">{{ choice }}</option></select></label></div></section><section class="panel control-card"><div class="card-heading"><div><p class="section-kicker">FOCUS</p><h3>对焦控制</h3></div><span>自动写入</span></div><div class="form"><label v-for="(setting, key) in focusSettings" :key="key">{{ key === 'focusMode' ? '对焦模式' : key === 'autofocus' ? '自动对焦' : '手动驱动' }}<select :value="setting.value" @change="writeFocusSetting(key, $event.target.value)"><option v-for="choice in setting.choices" :key="choice" :value="choice">{{ choice }}</option></select></label></div></section></aside>
+      <aside class="right-column"><div class="control-heading"><div><p class="section-kicker">CAMERA CONTROLS</p><h2>拍摄控制</h2></div><span>EOS / 700D</span></div><section class="capture-action panel"><div class="capture-modes"><button :class="{selected: captureMode === 'original'}" @click="selectCaptureMode('original')">普通拍摄</button><button :class="{selected: captureMode === 'wysiwyg'}" @click="selectCaptureMode('wysiwyg')">所见即所得</button></div><button class="capture-button" :disabled="captureBusy" @click="openCaptureDialog">◉ <span>拍摄</span></button><small>↓ {{ captureMode === 'wysiwyg' ? '全分辨率原片处理后另存 JPEG' : '拍摄前选择照片保存位置' }}</small><pre>{{ captureResult }}</pre></section><section class="panel control-card"><div class="card-heading"><div><p class="section-kicker">EXPOSURE</p><h3>拍摄参数</h3></div><span>自动写入</span></div><div class="form"><label v-for="(setting, key) in cameraSettings" :key="key">{{ key === 'shutter' ? '快门' : key === 'iso' ? 'ISO' : key === 'aperture' ? '光圈' : '曝光补偿' }}<select :value="setting.value" @change="writeCameraSetting(key, $event.target.value)"><option v-for="choice in setting.choices" :key="choice" :value="choice">{{ choice }}</option></select></label></div></section><section class="panel control-card"><div class="card-heading"><div><p class="section-kicker">FOCUS</p><h3>对焦控制</h3></div><span>自动写入</span></div><div class="form"><label v-for="(setting, key) in focusSettings" :key="key">{{ key === 'focusMode' ? '对焦模式' : key === 'autofocus' ? '自动对焦' : '手动驱动' }}<select :value="setting.value" @change="writeFocusSetting(key, $event.target.value)"><option v-for="choice in setting.choices" :key="choice" :value="choice">{{ choice }}</option></select></label></div></section></aside>
+    </div>
+    <div v-if="captureDialogOpen" class="capture-dialog-backdrop" @click.self="closeCaptureDialog" @keydown.esc.window="closeCaptureDialog">
+      <section class="capture-dialog panel" role="dialog" aria-modal="true" aria-labelledby="capture-dialog-title">
+        <div class="capture-dialog-heading"><div><p class="section-kicker">SAVE PHOTO</p><h2 id="capture-dialog-title">选择照片保存位置</h2></div><button class="button quiet" :disabled="captureBusy" aria-label="关闭" @click="closeCaptureDialog">✕</button></div>
+        <p class="capture-dialog-copy">拍摄完成后，相机原片会传输到所选文件夹。</p>
+        <div class="directory-picker"><span class="directory-path">{{ captureDirectory || '请选择文件夹' }}</span><button class="button secondary" :disabled="captureBusy" @click="browseCaptureDirectory">选择文件夹…</button></div>
+        <label class="remember-directory"><input v-model="rememberCaptureDirectory" type="checkbox" :disabled="captureBusy"><span><b>将此位置设为默认保存地址</b><small>勾选后会记住此文件夹，后续打开对话框时自动选中。</small></span></label>
+        <p v-if="captureDialogError" class="capture-dialog-error" role="alert">{{ captureDialogError }}</p>
+        <div v-if="captureBusy" class="capture-progress"><span class="orbit"></span><span>正在拍摄并传输照片…</span></div>
+        <div class="capture-dialog-actions"><button class="button quiet" :disabled="captureBusy" @click="closeCaptureDialog">取消</button><button class="capture-confirm" :disabled="!captureDirectory || captureBusy" @click="captureSelectedDirectory">{{ captureBusy ? '拍摄中…' : '确认并拍摄' }}</button></div>
+      </section>
     </div>
   </main>
 </template>

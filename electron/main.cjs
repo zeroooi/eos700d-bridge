@@ -1,10 +1,26 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const PORT = Number(process.env.EOS_BRIDGE_PORT || 8787);
 let backendProcess;
+let mainWindow;
+
+ipcMain.handle('capture:choose-directory', async (event, requestedDefault) => {
+  const candidate = typeof requestedDefault === 'string' && path.isAbsolute(requestedDefault)
+    && fs.existsSync(requestedDefault) ? requestedDefault : app.getPath('downloads');
+  const options = {
+    title: '选择照片保存文件夹',
+    buttonLabel: '选择此文件夹',
+    defaultPath: candidate,
+    properties: ['openDirectory', 'createDirectory'],
+  };
+  const owner = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+  return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+});
 
 function backendExecutable() {
   const root = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
@@ -19,6 +35,7 @@ function startBackend() {
     ...process.env,
     HOST: '127.0.0.1',
     PORT: String(PORT),
+    EOS_DOWNLOAD_DIR: app.getPath('downloads'),
     EOS_CAMERA_BACKEND: process.env.EOS_CAMERA_BACKEND || (app.isPackaged ? 'gphoto2' : 'mock'),
     EOS_SETTINGS_FILE: path.join(app.getPath('userData'), 'processing.json'),
     ...(app.isPackaged ? { GPHOTO2_BIN: path.join(process.resourcesPath, 'vendor', 'gphoto2', 'bin', process.platform === 'win32' ? 'gphoto2.exe' : 'gphoto2'), GPHOTO2_ROOT: path.join(process.resourcesPath, 'vendor', 'gphoto2') } : {}),
@@ -56,8 +73,21 @@ function waitForBackend(attempt = 0) {
 async function createWindow() {
   startBackend();
   await waitForBackend();
-  const window = new BrowserWindow({ width: 1480, height: 980, minWidth: 980, minHeight: 720, backgroundColor: '#050505', webPreferences: { contextIsolation: true, sandbox: true } });
-  await window.loadFile(path.join(__dirname, '..', 'frontend', 'dist', 'index.html'));
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 980,
+    minWidth: 980,
+    minHeight: 720,
+    backgroundColor: '#050505',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+  await mainWindow.loadFile(path.join(__dirname, '..', 'frontend', 'dist', 'index.html'));
 }
 
 app.whenReady().then(createWindow).catch(error => { console.error(error); app.quit(); });

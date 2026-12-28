@@ -63,3 +63,13 @@ if '--get-config' in sys.argv:
         self.assertIsNotNone(camera.latest_frame)
         self.assertEqual(camera.latest_frame.size, (32, 24))
         self.assertIsNone(camera.frame_error)
+
+    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
+    def test_gphoto_capture_reports_success_without_a_downloaded_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / 'gphoto-no-download'
+            fake.write_text('#!/bin/sh\nprintf "capture completed without saving output\\n"\n')
+            fake.chmod(0o755)
+            camera = GphotoCamera(str(fake))
+            with self.assertRaisesRegex(RuntimeError, '没有找到照片文件'):
+                camera.capture(Path(folder))

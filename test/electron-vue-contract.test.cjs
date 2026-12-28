@@ -10,6 +10,7 @@ const electron = fs.readFileSync(path.join(root, 'electron/main.cjs'), 'utf8');
 const vite = fs.readFileSync(path.join(root, 'frontend/vite.config.js'), 'utf8');
 const gphotoBundler = fs.readFileSync(path.join(root, 'scripts/bundle-gphoto-dependencies.py'), 'utf8');
 const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const preload = fs.readFileSync(path.join(root, 'electron/preload.cjs'), 'utf8');
 
 test('Vue 3 frontend exposes camera controls and standard stream integrations', () => {
   assert.match(app, /createApp|<template>/);
@@ -36,4 +37,14 @@ test('gphoto bundle preserves Homebrew dylib aliases and signs relocated Mach-O 
   assert.match(gphotoBundler, /load_name\s*=\s*requested_path\.name/);
   assert.match(gphotoBundler, /Unbundled @rpath dependency/);
   assert.match(gphotoBundler, /codesign.*--sign.*-/);
+});
+
+test('Electron provides the native capture directory chooser to Vue securely', () => {
+  assert.match(electron, /capture:choose-directory/);
+  assert.match(electron, /preload:\s*path\.join\(__dirname, 'preload\.cjs'\)/);
+  assert.match(preload, /contextBridge\.exposeInMainWorld\('eosBridge'/);
+  assert.match(preload, /ipcRenderer\.invoke\('capture:choose-directory'/);
+  assert.match(app, /选择照片保存位置/);
+  assert.match(app, /captureDialogError/);
+  assert.match(app, /rememberDirectory:\s*rememberCaptureDirectory\.value/);
 });

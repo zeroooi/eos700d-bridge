@@ -35,22 +35,38 @@ class CaptureModeRequest(BaseModel):
     mode: str
 
 
+class CaptureRequest(BaseModel):
+    mode: str
+    directory: str | None = None
+    rememberDirectory: bool = False
+
+
 class SettingsRequest(BaseModel):
     values: dict[str, str]
 
 
 class BridgeState:
-    def __init__(self, camera: CameraAdapter | None = None, download_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        camera: CameraAdapter | None = None,
+        download_dir: Path | None = None,
+        settings_path: Path | None = None,
+    ) -> None:
         self.camera = camera or create_camera()
         self.download_dir = download_dir or Path(os.getenv("EOS_DOWNLOAD_DIR", Path.home() / "Downloads"))
         default_settings_path = Path(__file__).resolve().parents[1] / ".runtime" / "processing.json"
-        self.settings_path = Path(os.getenv("EOS_SETTINGS_FILE", default_settings_path))
+        self.settings_path = settings_path or Path(os.getenv("EOS_SETTINGS_FILE", default_settings_path))
         self.processing = normalize_processing(DEFAULTS)
         self.capture_mode = "original"
         try:
             stored = json.loads(self.settings_path.read_text(encoding="utf-8"))
             self.processing = normalize_processing(stored.get("processing", {}))
             self.capture_mode = stored.get("captureMode", "original") if stored.get("captureMode") in {"original", "wysiwyg"} else "original"
+            saved_directory = stored.get("captureDirectory")
+            if isinstance(saved_directory, str) and saved_directory:
+                candidate = Path(saved_directory).expanduser()
+                if candidate.is_dir():
+                    self.download_dir = candidate
         except (OSError, ValueError, TypeError):
             pass
         self.started = False
@@ -64,6 +80,8 @@ class BridgeState:
         self.latest_display: Image.Image | None = None
         self.clients: set[WebSocket] = set()
         self.lock = asyncio.Lock()
+        self.capture_lock = asyncio.Lock()
+        self.capture_busy = False
 
     def status(self) -> dict[str, Any]:
         active = bool(self.started and self.latest_raw is not None and self.last_frame_at is not None and time.time() - self.last_frame_at < 2)
@@ -81,12 +99,16 @@ class BridgeState:
             "backend": self.camera.backend,
             "processing": self.processing,
             "captureMode": self.capture_mode,
-            "captureBusy": False,
+            "captureBusy": self.capture_busy,
         }
 
     def save(self) -> None:
         self.settings_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"processing": self.processing, "captureMode": self.capture_mode}, ensure_ascii=False, indent=2)
+        payload = json.dumps({
+            "processing": self.processing,
+            "captureMode": self.capture_mode,
+            "captureDirectory": str(self.download_dir),
+        }, ensure_ascii=False, indent=2)
         descriptor, temporary = tempfile.mkstemp(prefix=".processing-", dir=self.settings_path.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as output:
@@ -207,6 +229,10 @@ def create_app(state: BridgeState | None = None) -> FastAPI:
         await asyncio.to_thread(state.save)
         return {"captureMode": state.capture_mode}
 
+    @app.get("/api/capture-directory")
+    async def get_capture_directory() -> dict[str, str]:
+        return {"defaultDirectory": str(state.download_dir)}
+
     @app.post("/api/stream/start")
     async def start_stream() -> dict[str, Any]:
         state.started = True
@@ -260,30 +286,50 @@ def create_app(state: BridgeState | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
     @app.post("/api/camera/capture")
-    async def capture(request: CaptureModeRequest) -> dict[str, Any]:
+    async def capture(request: CaptureRequest) -> dict[str, Any]:
         if request.mode not in {"original", "wysiwyg"}:
             raise HTTPException(status_code=400, detail="mode must be original or wysiwyg")
-        state.capture_mode = request.mode
-        await asyncio.to_thread(state.save)
+        directory = Path(request.directory).expanduser() if request.directory else state.download_dir
         try:
-            if not state.started:
-                await asyncio.to_thread(state.camera.start)
-                state.started = True
-            await state.update_frame()
-            files = await asyncio.to_thread(state.camera.capture, state.download_dir, state.latest_raw)
-            processed_files: list[str] = []
-            if request.mode == "wysiwyg":
-                from .processing import process_captured_file
-                raw_files = [filename for filename in files if Path(filename).suffix.lower() in {".cr2", ".cr3", ".nef", ".arw", ".dng", ".rw2"}]
-                files_to_process = raw_files[:1] if raw_files else files
-                for filename in files_to_process:
-                    processed_files.append(str(process_captured_file(Path(filename), state.processing)))
+            directory = directory.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise HTTPException(status_code=400, detail="所选保存目录不存在或无法访问") from error
+        if not directory.is_dir():
+            raise HTTPException(status_code=400, detail="所选保存位置不是文件夹")
+        if not os.access(directory, os.W_OK):
+            raise HTTPException(status_code=400, detail="当前用户没有权限写入所选文件夹")
+
+        state.capture_mode = request.mode
+        if request.rememberDirectory:
+            state.download_dir = directory
+        await asyncio.to_thread(state.save)
+        async with state.capture_lock:
+            state.capture_busy = True
             await state.notify({"type": "status", "status": state.status()})
-            return {"files": files, "processedFiles": processed_files, "directory": str(state.download_dir), "captureMode": state.capture_mode}
-        except Exception as error:
-            state.last_error = str(error)
-            await state.notify({"type": "status", "status": state.status()})
-            raise HTTPException(status_code=503, detail=str(error)) from error
+            try:
+                if not state.started:
+                    await asyncio.to_thread(state.camera.start)
+                    state.started = True
+                await state.update_frame()
+                files = await asyncio.to_thread(state.camera.capture, directory, state.latest_raw)
+                files = [str(Path(filename).resolve()) for filename in files if Path(filename).is_file() and Path(filename).stat().st_size > 0]
+                if not files:
+                    raise RuntimeError("相机已触发拍摄，但没有收到照片文件。请检查相机连接、存储卡状态和 USB 传输权限后重试。")
+                processed_files: list[str] = []
+                if request.mode == "wysiwyg":
+                    from .processing import process_captured_file
+                    raw_files = [filename for filename in files if Path(filename).suffix.lower() in {".cr2", ".cr3", ".nef", ".arw", ".dng", ".rw2"}]
+                    files_to_process = raw_files[:1] if raw_files else files
+                    for filename in files_to_process:
+                        processed_files.append(str(process_captured_file(Path(filename), state.processing)))
+                return {"files": files, "processedFiles": processed_files, "directory": str(directory), "captureMode": state.capture_mode}
+            except Exception as error:
+                state.last_error = str(error)
+                await state.notify({"type": "status", "status": state.status()})
+                raise HTTPException(status_code=503, detail=str(error)) from error
+            finally:
+                state.capture_busy = False
+                await state.notify({"type": "status", "status": state.status()})
 
     @app.get("/stream.mjpg")
     async def stream() -> StreamingResponse:
