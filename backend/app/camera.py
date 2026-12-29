@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -115,6 +116,7 @@ class GphotoCamera(CameraAdapter):
 
     def _environment(self) -> dict[str, str]:
         environment = os.environ.copy()
+        environment["LC_ALL"] = "C"  # gphoto2 config and capture messages are parsed in English.
         vendor_root = os.getenv("GPHOTO2_ROOT")
         if vendor_root:
             root = Path(vendor_root)
@@ -241,20 +243,70 @@ class GphotoCamera(CameraAdapter):
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or f"gphoto2 could not write {path}")
 
-    def _download_remote_file(self, remote_folder: str, remote_name: str, local_path: Path) -> str | None:
-        """Download a just-captured file, allowing the camera time to finish writing it."""
-        last_detail = ""
+    @staticmethod
+    def _photo_bytes(output: bytes, suffix: str) -> memoryview:
+        # --stdout-size prefixes the unmodified file with a decimal length and LF.
+        end = output.find(b"\n", 0, 24)
+        if end <= 0 or not output[:end].isdigit():
+            raise ValueError("gphoto2 未返回有效的文件长度")
+        size = int(output[:end])
+        data = memoryview(output)[end + 1:]
+        if not size or len(data) != size:
+            raise ValueError(f"传输不完整，预期 {size} 字节，收到 {len(data)} 字节")
+        if suffix.lower() == ".cr2" and (data[:4] != b"II*\x00" or data[8:12] != b"CR\x02\x00"):
+            raise ValueError("CR2 文件头无效")
+        if suffix.lower() in {".jpg", ".jpeg"} and (data[:2] != b"\xff\xd8" or data[-2:] != b"\xff\xd9"):
+            raise ValueError("JPEG 文件头或结尾无效")
+        return data
+
+    def _download_remote_file(self, remote_path: str, staged: Path) -> int:
+        # Finder starts the app in /, where gphoto2 cannot create its scratch file.
+        # Use a private writable cwd and receive bytes, never a "Saving file" log.
+        args = [self.executable, f"--folder={dirname(remote_path)}", "--stdout", "--stdout-size",
+                f"--get-file={basename(remote_path)}"]
         for attempt in range(8):
-            download = self._run([
-                f"--folder={remote_folder}", "--force-overwrite", f"--filename={local_path}",
-                f"--get-file={remote_name}",
-            ], timeout=90)
-            if download.returncode == 0 and local_path.is_file() and local_path.stat().st_size > 0:
-                return None
-            last_detail = (download.stderr.strip() or download.stdout.strip())[-800:]
-            if attempt < 7:
+            try:
+                result = subprocess.run(args, cwd=staged.parent, env=self._environment(),
+                                        capture_output=True, timeout=90, check=False)
+                if result.returncode:
+                    detail = result.stderr.decode("utf-8", "replace").strip()
+                    raise ValueError(detail[-600:] or f"gphoto2 退出码 {result.returncode}")
+                data = self._photo_bytes(result.stdout, staged.suffix)
+                break
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(f"读取 {remote_path} 超时") from error
+            except ValueError as error:
+                if attempt == 7:
+                    raise RuntimeError(f"读取 {remote_path} 失败，{error}") from error
                 time.sleep(0.5)
-        return last_detail or f"下载 {remote_folder}/{remote_name} 后没有生成本地文件"
+
+        with staged.open("xb") as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        if staged.stat().st_size != len(data):
+            raise OSError(f"{staged.name} 写入后大小不匹配")
+        return len(data)
+
+    @staticmethod
+    def _publish_photo(staged: Path, directory: Path) -> Path:
+        # Reserve the final name exclusively, including on removable filesystems
+        # without hard links. Never count an older photo as the new download.
+        target = directory / staged.name
+        index = 1
+        while True:
+            try:
+                target.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                index += 1
+                target = directory / f"{staged.stem}_{index}{staged.suffix}"
+        try:
+            staged.replace(target)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+        return target
 
     def settings_payload(self) -> dict[str, Any]:
         paths = {"shutter": "/main/capturesettings/shutterspeed", "iso": "/main/imgsettings/iso",
@@ -315,6 +367,16 @@ class GphotoCamera(CameraAdapter):
     def capture(self, directory: Path, frame: Image.Image | None = None) -> list[str]:
         directory.mkdir(parents=True, exist_ok=True)
         directory = directory.resolve()
+        # Check actual write access before firing the shutter. Stage on the
+        # selected volume so publishing a verified file is a local rename.
+        try:
+            work = tempfile.TemporaryDirectory(prefix=".eos700d-", dir=directory)
+        except OSError as error:
+            raise RuntimeError(f"无法写入 {directory}，未触发快门。{error}") from error
+        with work, self.command_lock:
+            return self._capture_to_directory(directory, Path(work.name))
+
+    def _capture_to_directory(self, directory: Path, workdir: Path) -> list[str]:
         capture_id = int(time.time() * 1000)
         was_streaming = self._release_stream()
         capture_target_path = "/main/settings/capturetarget"
@@ -330,10 +392,7 @@ class GphotoCamera(CameraAdapter):
             except RuntimeError:
                 pass
 
-            # Follow the same sequence used by Canon's tethering workflow. Ask the
-            # camera to capture first, wait for its ObjectAdded path, then download
-            # that object explicitly. The combined gphoto2 command can report a
-            # local path before a Canon RAW object is readable on the card.
+            # Only the shutter command creates photos. Retries read the same object.
             result = self._run(["--capture-image"], timeout=90)
             if result.returncode != 0:
                 details = (result.stderr.strip() or result.stdout.strip())[-1200:]
@@ -348,36 +407,30 @@ class GphotoCamera(CameraAdapter):
                         if remote_path and remote_path not in remote_paths:
                             remote_paths.append(remote_path)
 
-            files: list[Path] = []
-            fallback_details: list[str] = []
-            missing_remote_paths: list[str] = []
-            for index, remote_path in enumerate(remote_paths):
-                remote_folder = dirname(remote_path.rstrip("/")) or "/"
-                remote_name = basename(remote_path.rstrip("/"))
-                if not remote_name:
-                    continue
-                suffix = Path(remote_name).suffix or ".bin"
-                local_path = directory / f"EOS700D_{capture_id}{f'_{index + 1}' if index else ''}{suffix}"
-                if local_path.is_file() and local_path.stat().st_size > 0:
-                    if local_path not in files:
-                        files.append(local_path)
-                    continue
-                detail = self._download_remote_file(remote_folder, remote_name, local_path)
-                if detail is None:
-                    files.append(local_path)
-                else:
-                    missing_remote_paths.append(remote_path)
-                    if detail:
-                        fallback_details.append(detail)
-            if not files or missing_remote_paths:
-                details = output.strip()[-1200:]
-                missing_detail = "未能从相机显式下载：" + ", ".join(missing_remote_paths) if missing_remote_paths else ""
-                details = "\n".join(part for part in (missing_detail, *fallback_details, details) if part)
-                suffix = f"\n{details}" if details else ""
-                raise RuntimeError(f"gphoto2 报告拍摄完成，但电脑端没有找到照片文件。相机原片仍保留在相机中。{suffix}")
             if not remote_paths:
-                saved = ", ".join(str(path) for path in files)
-                raise RuntimeError(f"照片已传输到电脑：{saved}。无法确认相机原片位置，因此暂未删除卡内原片。")
+                raise RuntimeError("相机未返回本次拍摄的文件路径，未执行删除。请检查存储卡。")
+
+            staged_files: list[tuple[Path, int]] = []
+            files: list[Path] = []
+            try:
+                for index, remote_path in enumerate(remote_paths):
+                    suffix = Path(remote_path).suffix
+                    if not remote_path.startswith("/") or not suffix:
+                        raise RuntimeError(f"相机文件路径无效，{remote_path}")
+                    sequence = f"_{index + 1}" if index else ""
+                    staged = workdir / f"EOS700D_{capture_id}{sequence}{suffix}"
+                    size = self._download_remote_file(remote_path, staged)
+                    staged_files.append((staged, size))
+
+                for staged, _ in staged_files:
+                    files.append(self._publish_photo(staged, directory))
+                # Verify the entire set again before deleting even one card file.
+                for saved, (_, size) in zip(files, staged_files):
+                    if not saved.is_file() or saved.stat().st_size != size:
+                        raise OSError(f"{saved} 保存后校验失败")
+            except (OSError, RuntimeError) as error:
+                paths = ", ".join(remote_paths)
+                raise RuntimeError(f"未能完整保存到 {directory}。{error}。未执行相机端删除，请保留卡内原片 {paths}") from error
 
             for remote_path in remote_paths:
                 remote_folder = dirname(remote_path.rstrip("/")) or "/"

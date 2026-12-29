@@ -167,7 +167,7 @@ async def frame_generator(state: BridgeState) -> AsyncIterator[bytes]:
 
 def create_app(state: BridgeState | None = None) -> FastAPI:
     state = state or BridgeState()
-    app = FastAPI(title="EOS 700D Bridge API", version="0.2.0")
+    app = FastAPI(title="EOS 700D Bridge API", version="0.2.1")
     app.state.bridge = state
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 

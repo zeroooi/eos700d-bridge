@@ -1,9 +1,10 @@
 import io
-import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -65,112 +66,154 @@ if '--get-config' in sys.argv:
         self.assertEqual(camera.latest_frame.size, (32, 24))
         self.assertIsNone(camera.frame_error)
 
-    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
-    def test_gphoto_capture_reports_success_without_a_downloaded_file(self):
+    def test_binary_download_ignores_logs_and_rejects_invalid_photos(self):
+        for reply in (b"Saving file as /tmp/old.CR2\n", b"0\n", b"4\nabc", b"2\nabc", b"3\nabc"):
+            with self.subTest(reply=reply), self.assertRaises(ValueError):
+                GphotoCamera._photo_bytes(reply, ".CR2")
+        with self.assertRaises(ValueError):
+            GphotoCamera._photo_bytes(b"4\n\xff\xd8xx", ".JPG")
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_download_uses_writable_scratch_directory_and_preserves_binary_output(self):
         with tempfile.TemporaryDirectory() as folder:
-            log = Path(folder) / 'commands.jsonl'
-            fake = Path(folder) / 'gphoto-no-download'
-            fake.write_text(f'''#!{os.sys.executable}
-import json, sys
+            root = Path(folder).resolve()
+            executable = root / "gphoto-stub"
+            executable.write_text(f"""#!{os.sys.executable}
+import sys
 from pathlib import Path
-log = Path({str(log)!r})
-args = sys.argv[1:]
-with log.open('a', encoding='utf-8') as stream:
-    stream.write(json.dumps(args) + "\\n")
-if '--capture-image' in args:
-    print('New file is in location /capt0000.cr2 on the camera')
-    print('Keeping file /capt0000.cr2 on the camera')
-elif '--get-config' in args:
-    print('Current: Internal RAM')
-    print('Choice: 0 Internal RAM')
-    print('Choice: 1 Memory card')
-''')
-            fake.chmod(0o755)
-            camera = GphotoCamera(str(fake))
-            with self.assertRaisesRegex(RuntimeError, '电脑端没有找到照片文件.*相机原片仍保留'):
+if Path.cwd() != Path({str(root)!r}) or '--stdout-size' not in sys.argv:
+    print('Saving file as example.JPG')
+else:
+    sys.stdout.buffer.write(bytes.fromhex('36 0a ff d8 0d 0a ff d9'))
+""")
+            executable.chmod(0o755)
+            staged = root / "example.JPG"
+            camera = GphotoCamera(str(executable))
+            self.assertEqual(camera._download_remote_file("/DCIM/example.JPG", staged), 6)
+            self.assertEqual(staged.read_bytes(), bytes.fromhex("ff d8 0d 0a ff d9"))
+
+    def test_directory_write_failure_prevents_shutter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            camera = GphotoCamera("unused")
+            with patch("backend.app.camera.tempfile.TemporaryDirectory", side_effect=PermissionError("denied")), \
+                 patch.object(camera, "_run") as run, self.assertRaisesRegex(RuntimeError, "未触发快门"):
                 camera.capture(Path(folder))
-            commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
-            self.assertFalse(any(any(arg.startswith('--delete-file=') for arg in command) for command in commands))
-            self.assertEqual(commands[-1], ['--set-config', '/main/settings/capturetarget=Internal RAM'])
+            run.assert_not_called()
 
-    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
-    def test_gphoto_capture_verifies_local_raw_before_deleting_camera_original(self):
-        with tempfile.TemporaryDirectory() as folder:
-            log = Path(folder) / 'commands.jsonl'
-            fake = Path(folder) / 'gphoto-capture'
-            fake.write_text(f'''#!{os.sys.executable}
-import json, sys
-from pathlib import Path
-log = Path({str(log)!r})
-args = sys.argv[1:]
-with log.open('a', encoding='utf-8') as stream:
-    stream.write(json.dumps(args) + "\\n")
-if '--capture-image' in args:
-    print('New file is in location /capt0000.cr2 on the camera')
-    print('Keeping file /capt0000.cr2 on the camera')
-elif any(arg.startswith('--get-file=') for arg in args):
-    filename_arg = next(arg for arg in args if arg.startswith('--filename='))
-    Path(filename_arg.split('=', 1)[1]).write_bytes(b'camera raw bytes')
-elif '--get-config' in args:
-    print('Current: Internal RAM')
-    print('Choice: 0 Internal RAM')
-    print('Choice: 1 Memory card')
-''')
-            fake.chmod(0o755)
-            camera = GphotoCamera(str(fake))
-            files = camera.capture(Path(folder))
 
-            self.assertEqual(len(files), 1)
-            saved = Path(files[0])
-            self.assertEqual(saved.suffix, '.cr2')
-            self.assertEqual(saved.read_bytes(), b'camera raw bytes')
-            commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
-            capture_command = next(command for command in commands if '--capture-image' in command)
-            delete_command = next(command for command in commands if any(arg.startswith('--delete-file=') for arg in command))
-            self.assertEqual(capture_command, ['--capture-image'])
-            self.assertEqual(commands[1], ['--set-config', '/main/settings/capturetarget=Memory card'])
-            self.assertIn('--folder=/', delete_command)
-            self.assertIn('--delete-file=capt0000.cr2', delete_command)
-            self.assertEqual(commands[-1], ['--set-config', '/main/settings/capturetarget=Internal RAM'])
+class TransferTests(unittest.TestCase):
+    raw = b"II*\x00\x10\x00\x00\x00CR\x02\x00\xff\r\n\x00RAW"
+    jpg = b"\xff\xd8\xff\xe1\r\n\x00jpeg\xff\xd9"
+    folder = "/store_00020001/DCIM/100CANON"
 
-    @unittest.skipIf(os.name == 'nt', 'gphoto2 executable fixture uses a POSIX shebang')
-    def test_gphoto_capture_falls_back_to_explicit_download_before_camera_delete(self):
-        with tempfile.TemporaryDirectory() as folder:
-            log = Path(folder) / 'commands.jsonl'
-            fake = Path(folder) / 'gphoto-explicit-download'
-            fake.write_text(f'''#!{os.sys.executable}
-import json, sys
-from pathlib import Path
-log = Path({str(log)!r})
-args = sys.argv[1:]
-with log.open('a', encoding='utf-8') as stream:
-    stream.write(json.dumps(args) + "\\n")
-if '--get-config' in args:
-    print('Current: Internal RAM')
-    print('Choice: 0 Internal RAM')
-    print('Choice: 1 Memory card')
-elif '--capture-image' in args:
-    print('New file is in location /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
-    print('Keeping file /store_00020001/DCIM/100CANON/IMG_9402.CR2 on the camera')
-elif any(arg.startswith('--get-file=') for arg in args):
-    previous_downloads = [line for line in log.read_text(encoding='utf-8').splitlines() if '--get-file=' in line]
-    if len(previous_downloads) == 1:
-        print('File is still being written', file=sys.stderr)
-        raise SystemExit(1)
-    filename_arg = next((arg for arg in args if arg.startswith('--filename=')), None)
-    target = Path(filename_arg.split('=', 1)[1] if filename_arg else args[args.index('--filename') + 1])
-    target.write_bytes(b'explicit CR2 download')
-''')
-            fake.chmod(0o755)
-            camera = GphotoCamera(str(fake))
-            files = camera.capture(Path(folder))
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name).resolve() / "底片 100%"
+        self.dest.mkdir()
+        self.camera = GphotoCamera("fake-gphoto2")
+        self.objects = {"_MG_9413.CR2": self.raw}
+        self.downloads = []
+        self.deleted = []
+        self.shutters = 0
+        self.settings = []
+        self.replies = []
+        self.start_patch("backend.app.camera.time.sleep")
+        self.start_patch("backend.app.camera.time.time", return_value=1234)
+        self.start_patch("backend.app.camera.subprocess.run", side_effect=self.run_camera)
 
-            saved = Path(files[0])
-            self.assertEqual(saved.suffix, '.CR2')
-            self.assertEqual(saved.read_bytes(), b'explicit CR2 download')
-            commands = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
-            download = next(command for command in commands if any(arg.startswith('--get-file=') for arg in command))
-            delete = next(command for command in commands if any(arg.startswith('--delete-file=') for arg in command))
-            self.assertIn('--folder=/store_00020001/DCIM/100CANON', download)
-            self.assertIn('--get-file=IMG_9402.CR2', download)
-            self.assertIn('--delete-file=IMG_9402.CR2', delete)
+    def start_patch(self, target, **kwargs):
+        mock = patch(target, **kwargs)
+        self.addCleanup(mock.stop)
+        return mock.start()
+
+    def run_camera(self, args, **kwargs):
+        self.assertEqual(args[0], self.camera.executable)
+        self.assertEqual(kwargs["env"]["LC_ALL"], "C")
+        stdout = ""
+        if "--get-config" in args:
+            stdout = "Current: Internal RAM\nChoice: 0 Internal RAM\nChoice: 1 Memory card"
+        elif "--set-config" in args:
+            self.settings.append(args[-1])
+        elif "--capture-image" in args:
+            self.shutters += 1
+            for name in self.objects:
+                stdout += f"New file is in location {self.folder}/{name} on the camera\n"
+                stdout += f"Keeping file {self.folder}/{name} on the camera\n"
+        elif any(arg.startswith("--get-file=") for arg in args):
+            self.assertFalse(kwargs.get("text"))
+            self.assertIn("--stdout", args)
+            self.assertIn("--stdout-size", args)
+            self.assertIn(f"--folder={self.folder}", args)
+            self.assertFalse(any(arg.startswith("--filename") for arg in args))
+            cwd = Path(kwargs["cwd"])
+            self.assertEqual(cwd.parent, self.dest)
+            self.assertTrue(cwd.is_dir())
+            name = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--get-file="))
+            self.downloads.append(name)
+            data = self.objects[name]
+            if self.replies:
+                return self.replies.pop(0)
+            stdout = str(len(data)).encode() + b"\n" + data
+        elif any(arg.startswith("--delete-file=") for arg in args):
+            self.assertIn(f"--folder={self.folder}", args)
+            for name, data in self.objects.items():
+                self.assertIn(data, [p.read_bytes() for p in self.dest.glob("*" + Path(name).suffix)])
+            self.deleted.append(next(arg.split("=", 1)[1] for arg in args if arg.startswith("--delete-file=")))
+        else:
+            self.fail(f"Unexpected command {args}")
+        return subprocess.CompletedProcess(args, 0, stdout, b"" if isinstance(stdout, bytes) else "")
+
+    def test_raw_and_jpeg_are_both_saved_before_any_camera_delete(self):
+        self.objects["_MG_9413.JPG"] = self.jpg
+        files = self.camera.capture(self.dest)
+        self.assertEqual(self.shutters, 1)
+        self.assertEqual(self.downloads, list(self.objects))
+        self.assertEqual(self.deleted, list(self.objects))
+        self.assertEqual([Path(p).read_bytes() for p in files], [self.raw, self.jpg])
+        self.assertEqual(set(self.dest.iterdir()), set(map(Path, files)))
+        self.assertEqual(self.settings, ["/main/settings/capturetarget=Memory card", "/main/settings/capturetarget=Internal RAM"])
+
+    def test_download_retries_without_repeating_capture_or_reusing_an_existing_file(self):
+        old = self.dest / "EOS700D_1234000.CR2"
+        old.write_bytes(b"existing photo")
+        self.replies = [subprocess.CompletedProcess([], 1, b"", b"busy"),
+                        subprocess.CompletedProcess([], 0, b"42\ntruncated", b"")]
+        files = self.camera.capture(self.dest)
+        self.assertEqual(self.shutters, 1)
+        self.assertEqual(self.downloads, ["_MG_9413.CR2"] * 3)
+        self.assertEqual(old.read_bytes(), b"existing photo")
+        self.assertEqual(Path(files[0]).read_bytes(), self.raw)
+        self.assertEqual(self.deleted, list(self.objects))
+
+    def test_truncated_second_file_keeps_both_on_card(self):
+        self.objects["_MG_9413.JPG"] = self.jpg
+        self.replies = [subprocess.CompletedProcess([], 0, str(len(self.raw)).encode() + b"\n" + self.raw, b"")]
+        self.replies += [subprocess.CompletedProcess([], 0, b"1200\n\xff\xd8\xff\xd9", b"")] * 8
+        with self.assertRaisesRegex(RuntimeError, "_MG_9413.JPG.*传输不完整.*未执行相机端删除"):
+            self.camera.capture(self.dest)
+        self.assertEqual(self.shutters, 1)
+        self.assertFalse(self.deleted)
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertEqual(self.settings[-1], "/main/settings/capturetarget=Internal RAM")
+
+    def test_success_exit_and_filename_log_are_not_an_image(self):
+        self.replies = [subprocess.CompletedProcess([], 0, b"Saving file as /tmp/old.CR2\n", b"")] * 8
+        with self.assertRaisesRegex(RuntimeError, "文件长度.*未执行相机端删除"):
+            self.camera.capture(self.dest)
+        self.assertFalse(self.deleted)
+        self.assertFalse(list(self.dest.iterdir()))
+
+    def test_failed_sync_preserves_camera_copy_and_cleans_staging(self):
+        with patch("backend.app.camera.os.fsync", side_effect=OSError("disk full")), \
+             self.assertRaisesRegex(RuntimeError, "disk full.*未执行相机端删除"):
+            self.camera.capture(self.dest)
+        self.assertFalse(self.deleted)
+        self.assertFalse(list(self.dest.iterdir()))
+
+    def test_missing_object_path_never_deletes(self):
+        self.objects.clear()
+        with self.assertRaisesRegex(RuntimeError, "未返回本次拍摄的文件路径"):
+            self.camera.capture(self.dest)
+        self.assertFalse(self.deleted)
+        self.assertFalse(self.downloads)
