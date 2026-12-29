@@ -2,7 +2,7 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE)
 
-在 macOS 上通过 gphoto2 将 Canon EOS 700D 的 USB Live View 转为 MJPEG 和 WebSocket 视频流，提供拍摄、参数控制、区域取色、反相、校正曲线与峰值对焦。
+在 macOS 上通过 gphoto2 将 Canon EOS 700D 的 USB Live View 转为 MJPEG 视频流，通过 WebSocket 推送状态，提供拍摄、参数控制、区域取色、反相、校正曲线与峰值对焦。
 
 ## 目录
 
@@ -17,16 +17,17 @@
 
 ## 安装与快速使用
 
-目前 Release 安装包面向 **Apple Silicon Mac（M1、M2、M3、M4）**。安装包自带 Node.js、相机后端所需动态库和照片渲染器，无需安装 Node.js、npm、Homebrew、Xcode 或使用终端。
+**Apple Silicon Mac** 可以直接安装桌面版。应用内置 Electron、FastAPI 后端、gphoto2 和照片处理依赖。
 
-1. 前往本项目的 [Releases](https://github.com/zeroooi/eos700d-bridge/releases)，下载最新版本的 `EOS700DBridge-…-macos-arm64.zip`。
-2. 在 Finder 的「下载」中双击 ZIP 解压，再双击解压目录里的 **EOS 700D Bridge.command**。
-3. 首次启动若 macOS 提示无法验证开发者，在 Finder 中按住 Control 点按该文件，选择「打开」，并在系统提示中再次选择「打开」。项目当前没有 Apple Developer ID 签名。
-4. 在浏览器打开 <http://127.0.0.1:8787/>。保持弹出的终端窗口运行即可使用。关闭终端窗口会停止服务。
+1. 在 [最新 Release](https://github.com/zeroooi/eos700d-bridge/releases/latest) 下载 `EOS700DBridge-…-macos-arm64.dmg`。
+2. 双击 DMG，把 **EOS 700D Bridge** 拖到「应用程序」。也可以下载同版本 ZIP，解压后把应用移到「应用程序」。
+3. 从「应用程序」打开 **EOS 700D Bridge**。升级前请退出旧版，包括在终端中运行的旧 Web 服务。
+
+发布包使用临时签名，未使用 Apple Developer ID 签名或经 Apple 公证。首次打开时 macOS 可能提示无法验证开发者。请确认下载来源，按需核对同名 `.sha256` 文件。
 
 先连接并开启 EOS 700D，再启动程序。相机没连接时程序仍会启动并每 3 秒尝试重连。连接相机前先退出 EOS Utility 2、照片导入工具和其他可能独占相机 USB/PTP 的程序。桌面版点击「拍摄」后可选择保存文件夹，初始位置为当前用户的「下载」文件夹。勾选「将此位置设为默认保存地址」后，下一次拍摄会沿用该位置。
 
-网页服务默认只监听本机 `127.0.0.1`，不会自动向局域网或互联网开放。移除软件时退出终端并删除解压后的目录即可。运行期间创建的 `.runtime/processing.json` 保存在该目录中，删除目录也会移除本项目保存的曲线与开关设置。
+桌面应用启动后，接口默认监听本机 `127.0.0.1:8787`。使用 ⌘Q 退出应用时，内置服务随之停止。
 
 ## 页面截图
 
@@ -36,7 +37,7 @@
 
 ## 从源码开发
 
-当前分支开始迁移到 Electron + Vue 3 + FastAPI。Node.js 22、npm 和 Python 3.12 或更高版本用于开发，FastAPI sidecar 默认运行模拟相机，因此 UI 和接口可以离线开发。详细架构、测试方法和实机验证边界见 [重构开发说明](docs/REFACTOR.md)。
+桌面版采用 Electron + Vue 3 + FastAPI。Node.js 22、npm 和 Python 3.12 或更高版本用于开发，FastAPI sidecar 默认运行模拟相机，因此 UI 和接口可以离线开发。详细架构、测试方法和实机验证边界见 [重构开发说明](docs/REFACTOR.md)。
 
 ```bash
 npm ci
@@ -61,11 +62,11 @@ test/                     Node、前端契约和画面坐标测试
 public/、src/、server.js   旧版 Web 服务，重构期间保留作对照
 ```
 
-重构期间新旧实现并存。发版前需完成真实 EOS 700D 的 macOS 回归，以及 Windows/Linux 原生 gphoto2 依赖构建和设备验证。
+桌面版已在 Apple Silicon Mac 上使用 EOS 700D 实拍验证。Windows 和 Linux 运行离线测试，尚未提供对应的原生相机依赖和安装包。
 
 ## 构建与发布
 
-本分支使用 Electron Builder 打包桌面应用。macOS 需要 Xcode Command Line Tools 和用于收集 gphoto2 动态库的 Homebrew 依赖。Windows 与 Linux 还需要各自平台的 gphoto2 bundle，并通过 `GPHOTO2_DIST` 指定。
+使用 electron-builder 打包桌面应用。macOS 需要 Xcode Command Line Tools 和用于收集 gphoto2 动态库的 Homebrew 依赖。Windows 与 Linux 还需要各自平台的 gphoto2 bundle，并通过 `GPHOTO2_DIST` 指定。
 
 ```bash
 brew install gettext libtool libexif libusb jpeg-turbo
@@ -73,18 +74,18 @@ npm ci
 python3 -m venv backend/.venv
 backend/.venv/bin/pip install -r backend/requirements-dev.txt
 npm test
-npm run package:desktop
+npm run package:desktop -- --mac --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false
+bash scripts/verify-macos-package.sh
 ```
 
-构建脚本先生成 Vue 静态资源和 PyInstaller FastAPI sidecar，启动 sidecar 运行模拟相机冒烟测试，再将 Electron 和原生依赖封装为当前系统的安装包。Electron Builder 配置了 macOS DMG/ZIP、Windows NSIS/portable 和 Linux AppImage/deb 目标。
+构建脚本生成 Vue 静态资源、PyInstaller 后端和原生相机依赖。校验脚本检查应用签名、机型支持、模拟相机取景与拍摄、DMG 和 ZIP 完整性，并将安装包及校验文件输出到 `release-build/artifacts/`。
 
-GitHub Actions 在 macOS、Windows、Linux runner 上运行无硬件测试和前端构建。目前该 CI 还没有发布跨平台安装包；Windows/Linux 上的 gphoto2 发行包和 EOS 700D 硬件兼容性仍需补齐。当前 GitHub Release `v0.1.1` 仍是旧版 macOS Node.js Web 服务包。
+[GitHub Actions](https://github.com/zeroooi/eos700d-bridge/actions/workflows/ci-release.yml) 在 macOS、Windows 和 Linux 上执行离线测试。推送到 `master` 会额外构建 macOS 安装包，可从对应运行记录下载。发布时先确认主分支构建通过，再推送与 `package.json` 版本一致的 `vX.Y.Z` 标签。标签构建全部通过后，工作流校验 SHA-256 并创建新的 GitHub Release。
 
 ## 故障排查
 
 - **页面显示正在重连**：确认相机已开机、电量充足、USB 数据线可用，并退出 EOS Utility 2、图像捕捉或相机网络摄像头扩展等占用程序。重连由服务自动重试。
-- **双击启动后终端立即退出**：从 Finder 右键（或 Control 点按）启动文件选择「打开」，查看终端输出中的缺失依赖或端口错误。Release 包不需要单独安装 Node 或 Swift。
-- **8787 端口被占用**：关闭旧的 EOS 700D Bridge 终端窗口。源码开发时也可设置 `PORT=8788 ./start.sh`，然后访问对应端口。
+- **8787 端口被占用** 请退出旧版服务或重复启动的应用，再重新打开桌面版。
 - **拍摄参数列表有限或曝光补偿不可选**：相机选项由当前曝光模式、镜头和机身状态决定。切换相机模式后点拍摄参数区的刷新按钮。
 - **RAW 文件无法处理**：确保原始文件仍在下载目录，使用 macOS 支持的 CR2/CR3 格式并检查磁盘空间。原始文件会保留，失败时接口返回原片路径。
 
@@ -101,20 +102,16 @@ RGB 分通道模式分别建立 R、G、B 三条曲线。RGB 同步模式根据�
 
 已设置的参考点按黑、灰、白目标顺序保持单调。重合且目标不同、或次序相反的取样会被拒绝，已有曲线保持不变。吸管读取可选反相之后、现有曲线之前的输入，不会受已保存曲线或峰值红线干扰。区域取色读取曲线处理之后的颜色，始终排除峰值红线。建议在同一反相状态下完成一组取样。
 
-取样点、处理开关与拍摄模式保存在子项目的 `.runtime/processing.json`。页面刷新、相机断开或服务重启都不会清除。通过 `EOS_SETTINGS_FILE` 可指定独立设置文件。保存采用临时文件与原子重命名，设置损坏时启动会报警并保留原文件。
+桌面版在 `~/Library/Application Support/eos700d-bridge/processing.json` 中保存处理配置和拍摄模式。页面刷新、相机断开或服务重启都不会清除。独立运行后端时可通过 `EOS_SETTINGS_FILE` 指定设置文件。保存采用临时文件与原子重命名，设置损坏时启动会报警并保留原文件。
 
 ## 两种拍摄模式
 
 - **普通拍摄** 按相机当前 RAW、JPEG 或 RAW+JPEG 设置，将原片下载到所选目录。桌面版先检查目录能否写入，再触发快门。所有返回的照片均通过传输长度和落盘大小校验后，才删除对应的卡内副本。
 - **所见即所得** 先完成同样的原始文件下载，再对下载的全分辨率文件应用拍摄瞬间启用的反相和校正曲线，另存 `*_processed.jpg`。峰值对焦、取色框和界面提示均不写入照片。
 
-处理顺序为原片显影 → 可用时匹配实时预览的 RGB 直方图 → 可选反相 → 应用预览生成的同一份曲线 LUT。实时预览随后再叠加峰值对焦。拍摄开始时会固定一份处理配置，拍摄期间更改预览不会改变正在处理的照片。
+桌面版使用 rawpy/LibRaw 显影 CR2，按顺序执行反相和校正曲线处理。RAW+JPEG 时优先处理 RAW，只生成一张处理图，保留原片。RAW 的处理结果为全分辨率 8-bit sRGB JPEG。目标已存在时会自动追加编号。
 
-RAW+JPEG 时优先显影 CR2，只生成一张处理图。RAW 始终作为原片保留，处理结果是全分辨率、8-bit sRGB、高质量 JPEG，不把处理后的像素写回 CR2。目标文件已存在时会自动追加编号。元数据与 EXIF 方向尽量保留，不重复旋转图像。解码或处理失败时，原始文件仍保留，接口会报告原始文件路径。
-
-实时预览来自相机已处理的 MJPEG。CR2 由 macOS ImageIO 全分辨率显影。所见即所得拍摄会读取快门触发前的实时帧，只用于校准两条显影管线的 RGB 分布，然后直接应用预览保存的同一份反相设置和曲线 LUT。最终像素仍来自下载的 CR2，不使用预览截图。不同 RAW 显影和实时预览之间的局部色彩、裁切仍可能有差异。
-
-通过 `EOS_DOWNLOAD_DIR` 可以更换下载目录。
+预览使用相机的 MJPEG 画面，最终输出使用下载的原片。两种显影方式在亮度、色彩和裁切上可能有差异。
 
 ## 控制与取色
 
@@ -126,54 +123,27 @@ EOS 700D 的 M 模式不提供曝光补偿，因此可能只返回 0。静态拍
 
 ## 对外接口
 
-所有处理开关、曲线取样与重置、拍摄模式都可通过 HTTP 操作。视频和取色亦支持 WebSocket。
+以下接口适用于桌面版 FastAPI 服务。应用运行期间，可在 [本机交互文档](http://127.0.0.1:8787/docs) 查看请求格式。旧版 `./start.sh` 的 WebSocket 协议与桌面版不同。
 
 | 接口 | 作用 |
 | --- | --- |
-| `GET /api/capabilities` | 读取能力，不访问相机 |
-| `GET /api/status` | 流状态、处理配置、拍摄模式与拍摄忙状态 |
-| `GET /stream.mjpg` | 处理后的标准 multipart MJPEG |
-| `GET /snapshot.jpg` | 最近一帧显示 JPEG，含已启用的峰值叠层 |
-| `GET /api/processing` | 读取处理配置、曲线取样点、RGB LUT 和曲线模式 |
-| `POST /api/processing` | 局部更新 `invert`、`curveEnabled`、`curveMode`、`focusPeaking`、`focusThreshold`、`focusStrength` |
-| `POST /api/curve/sample` | `{ "target":"black", "x":100, "y":100, "width":5, "height":5 }`，target 可为 black、gray、white |
-| `POST /api/curve/reset` | 清空三点、曲线并停用曲线，保留反相与峰值设置 |
-| `GET /api/capture-mode` | 返回 `{ "captureMode":"original" }` 或 wysiwyg |
-| `POST /api/capture-mode` | `{ "mode":"original" }` 或 `{ "mode":"wysiwyg" }`，持久保存 |
-| `GET /api/sample?x=10&y=20&width=8&height=8` | 当前处理后、无峰值叠层的区域平均颜色 |
-| `GET /api/sample?source=precurve&x=10&y=20` | 曲线吸管输入，可选反相后且曲线前 |
-| `GET /api/sample?source=raw&x=10&y=20` | 原始解码预览颜色，无任何处理 |
-| `GET /api/camera/settings` | 读取快门、ISO、光圈、曝光补偿及相机选项 |
-| `POST /api/camera/settings` | 例如 `{ "shutter":"1/125", "iso":"400", "aperture":"5.6" }` |
-| `GET /api/camera/focus` | 读取对焦模式、自动对焦与手动步进选项 |
-| `POST /api/camera/focus` | 更新对焦选项，或 `{ "autofocusDrive":true }` 驱动自动对焦 |
-| `GET /api/camera/config/keys` | 列出 gphoto2 配置键 |
-| `GET /api/camera/config?key=/main/capturesettings/iso` | 读取指定配置 |
-| `POST /api/camera/config` | `{ "key":"/main/capturesettings/iso", "value":"400" }` |
-| `POST /api/camera/capture` | 可传 `{ "mode":"wysiwyg" }`，省略 mode 使用保存值 |
-| `POST /api/camera/trigger` | 仅触发快门，不下载或处理文件 |
-| `POST /api/stream/start` / `POST /api/stream/stop` | 启停实时取景 |
-| `WS /ws` | 状态、JPEG 帧、取色及处理开关 |
+| `GET /api/health`、`GET /api/status` | 服务健康、流状态与拍摄忙状态 |
+| `POST /api/stream/start`、`POST /api/stream/stop` | 启停取景 |
+| `GET /stream.mjpg` | 标准 multipart MJPEG，供外部组件显示 |
+| `GET /api/processing`、`POST /api/processing` | 读取或更新反相、曲线、峰值对焦等配置 |
+| `POST /api/curve/sample?target=black&x=100&y=100` | 黑、灰、白场取样，target 可为 black、gray、white |
+| `POST /api/curve/reset` | 清空曲线取样并关闭曲线 |
+| `GET /api/sample?x=10&y=20&width=8&height=8` | 处理后的区域平均颜色，排除峰值红线 |
+| `GET /api/camera/settings`、`POST /api/camera/settings` | 读取拍摄参数或写入 `{"values":{"iso":"400"}}` |
+| `GET /api/camera/focus`、`POST /api/camera/focus` | 读取对焦选项或通过 `values` 写入 |
+| `GET /api/capture-mode`、`POST /api/capture-mode` | 读取或设置 `{"mode":"original"}` 或 `{"mode":"wysiwyg"}` |
+| `GET /api/capture-directory` | 读取默认保存目录 |
+| `POST /api/camera/capture` | 必填 `mode`，可传 `directory` 和 `rememberDirectory`。响应中的 `files` 是原片，`processedFiles` 是处理图 |
+| `WS /ws` | 接收状态与处理配置变化的 JSON 通知 |
 
-`POST /api/processing` 也支持直接传 `curvePoints` 对象，black、gray、white 三个键均可独立省略或设为 `{r,g,b}`，适合外部组件导入部分校准。`curveMode` 可取 `rgb` 或 `luminance`，其中 `luminance` 是既有接口枚举，实际处理为 RGB 同步共享 LUT。曲线开关可在尚无取样点时启用，此时为恒等映射。一个或多个吸管都能独立生成曲线，LUT 由服务生成。局部更改处理开关不会清除已有曲线。
+`POST /api/processing` 支持局部更新 `invert`、`curveEnabled`、`curveMode`、`curvePoints`、`focusPeaking`、`focusThreshold` 和 `focusStrength`。曲线模式 `rgb` 表示分通道，`luminance` 表示 RGB 同步共享 LUT。
 
-拍摄成功响应中的 `files` 是原始文件，`processedFiles` 是处理 JPEG，`processing` 是拍摄时固定的配置。处理失败会返回 HTTP 502 与 `originalFiles`，避免把已下载照片误报为丢失。`POST /api/camera/capture` 的单次 mode 参数只影响本次拍摄。
-
-WebSocket 示例
-
-```js
-const socket = new WebSocket('ws://127.0.0.1:8787/ws');
-socket.binaryType = 'arraybuffer';
-socket.onopen = () => {
-  socket.send(JSON.stringify({ type: 'subscribe', frames: true }));
-  socket.send(JSON.stringify({ type: 'sample', x: 100, y: 80, width: 12, height: 12 }));
-  socket.send(JSON.stringify({ type: 'processing', invert: true, curveEnabled: false, focusPeaking: true }));
-};
-```
-
-`frames:true` 收到的二进制消息为处理后的 JPEG。JSON 的 sample 默认是处理后颜色，可附 `source:"raw"` 或 `source:"precurve"`。曲线取样与拍摄模式使用上述 HTTP 接口。
-
-## 测试与待验证
+## 测试与实机回归
 
 ```bash
 npm test
@@ -181,13 +151,11 @@ npm test
 EOS_TEST_CR2=/absolute/path/photo.cr2 npm test
 ```
 
-本轮开发使用合成帧、模拟相机命令和已有本地原片进行离线验证，不访问实体相机。真实相机重新连接后，仍需检查以下项目。
+CI 使用合成帧和模拟相机进行离线验证。每次修改相机传输或照片处理逻辑后，建议使用实体相机回归以下项目。
 
 - 在实际负片画面上取黑、灰、白，检查预览与取色，并验证重置。
 - 分别使用 RAW、JPEG、RAW+JPEG 实拍，核对下载、相机端删除、处理图尺寸和方向。
 - 比较相机 MJPEG 预览与 CR2 显影后的亮度、色彩差异。
-
-桌面版已用 EOS 700D 卡内现有 CR2 验证下载。重新触发快门后的 RAW、JPEG、RAW+JPEG 传输和卡内清理仍需实拍复核。
 
 ## 实现依据与限制
 

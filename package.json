@@ -44,6 +44,8 @@
       "package.json"
     ],
     "extraResources": [
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md",
       {
         "from": "backend/dist/eos700d-backend",
         "to": "backend/dist/eos700d-backend"

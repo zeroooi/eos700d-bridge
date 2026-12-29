@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -13,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-executable = root / "backend/dist/eos700d-backend/eos700d-backend"
+executable = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "backend/dist/eos700d-backend/eos700d-backend"
 if os.name == "nt":
     executable = executable.with_suffix(".exe")
 if not executable.is_file():
